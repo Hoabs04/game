@@ -24,6 +24,10 @@ export class GlassGameEngine {
     this.platforms = this.level.platforms;
     this.checkpoints = this.level.checkpoints;
     this.drums = this.level.drums;
+    this.spinners = this.level.spinners || [];
+    this.movingPlatMeshes = [];
+    this.blinkPlatMeshes = [];
+    this.spinnerMeshes = [];
 
     this.sim = {
       p1: { x: -1.4, y: 2.0, z: 0, vy: 0, onGround: true },
@@ -52,6 +56,9 @@ export class GlassGameEngine {
     this._buildPlatforms();
     this._buildWorkersAndGlass();
     this.reset();
+    if (this.level.hint) {
+      this.showBanner(this.level.name, this.level.hint);
+    }
   }
 
   reset() {
@@ -191,8 +198,14 @@ export class GlassGameEngine {
     const blueMat = new THREE.MeshLambertMaterial({ color: this.level.platColor });
     const convMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const rampMat = new THREE.MeshLambertMaterial({ color: this.level.rampColor });
+    const movingMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const trampMat = new THREE.MeshLambertMaterial({ color: 0xc026d3 });
     const finishMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
     const stripeMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+
+    this.movingPlatMeshes = [];
+    this.blinkPlatMeshes = [];
+    this.spinnerMeshes = [];
 
     for (const p of this.platforms) {
       const len = p.zStart - p.zEnd;
@@ -202,11 +215,30 @@ export class GlassGameEngine {
       const pitch = Math.atan2(dy, len);
       const slopeLen = Math.hypot(len, dy);
 
-      const mat = p.type === 'ramp' ? rampMat : p.type === 'conveyor' ? convMat : p.type === 'finish' ? finishMat : blueMat;
+      let mat = blueMat;
+      if (p.type === 'ramp') mat = rampMat;
+      else if (p.type === 'conveyor') mat = convMat;
+      else if (p.type === 'moving') mat = movingMat;
+      else if (p.type === 'trampoline') mat = trampMat;
+      else if (p.type === 'finish') mat = finishMat;
+      else if (p.type === 'blink') {
+        mat = new THREE.MeshLambertMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.85 });
+      }
+
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(p.halfW * 2, 1.4, slopeLen), mat);
       mesh.position.set(p.x, midY - 0.7, midZ);
       mesh.rotation.x = pitch;
       this.worldGroup.add(mesh);
+
+      if (p.type === 'moving') {
+        this.movingPlatMeshes.push({ mesh, p });
+      } else if (p.type === 'blink') {
+        this.blinkPlatMeshes.push({ mesh, p });
+      } else if (p.type === 'trampoline') {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(p.halfW * 0.7, p.halfW * 0.7, 0.14, 12), stripeMat);
+        ring.position.set(p.x, p.yStart + 0.08, midZ);
+        this.worldGroup.add(ring);
+      }
 
       if (p.type === 'conveyor') {
         for (let z = p.zStart - 3; z > p.zEnd + 2; z -= 4) {
@@ -223,6 +255,20 @@ export class GlassGameEngine {
         flag.position.set(-p.halfW + 1.25, p.yStart + 2.8, p.zStart - 3);
         this.worldGroup.add(pole, flag);
       }
+    }
+
+    // Thanh quét xoay 360° kiểu Fall Guys
+    const spinBarMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    const hubMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    for (const sp of this.spinners) {
+      const grp = new THREE.Group();
+      grp.position.set(sp.x, sp.y, sp.z);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.9, 10), hubMat);
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, sp.radius * 2, 8), spinBarMat);
+      bar.rotation.z = Math.PI / 2;
+      grp.add(hub, bar);
+      this.worldGroup.add(grp);
+      this.spinnerMeshes.push({ mesh: grp, sp });
     }
 
     // Ống trụ lăn trên băng chuyền
@@ -360,11 +406,27 @@ export class GlassGameEngine {
     this.worldGroup.add(this.glassMesh);
   }
 
-  _getPlatformAt(x, z) {
+  _getBlinkSolid(p, tSec) {
+    const cyc = (tSec + (p.phase || 0)) % (p.period || 4.8);
+    return cyc < 3.3; // 3.3s hiện, 1.5s biến mất
+  }
+
+  _getPlatformAt(x, z, tSec) {
     for (const p of this.platforms) {
-      if (z <= p.zStart && z >= p.zEnd && Math.abs(x - p.x) <= p.halfW) {
-        const t = (p.zStart - z) / (p.zStart - p.zEnd);
-        return { p, y: p.yStart + (p.yEnd - p.yStart) * t };
+      if (z <= p.zStart && z >= p.zEnd) {
+        if (p.type === 'blink' && !this._getBlinkSolid(p, tSec)) {
+          continue;
+        }
+        let px = p.x;
+        let pvx = 0;
+        if (p.type === 'moving') {
+          px = Math.sin(tSec * p.moveSpeed + p.movePhase) * p.moveRange;
+          pvx = Math.cos(tSec * p.moveSpeed + p.movePhase) * p.moveRange * p.moveSpeed;
+        }
+        if (Math.abs(x - px) <= p.halfW) {
+          const t = (p.zStart - z) / (p.zStart - p.zEnd);
+          return { p, y: p.yStart + (p.yEnd - p.yStart) * t, pvx };
+        }
       }
     }
     return null;
@@ -429,16 +491,26 @@ export class GlassGameEngine {
     me.vy -= 24 * dt;
     me.y += me.vy * dt;
 
-    const plat = this._getPlatformAt(me.x, me.z);
+    const tSec = this.sim.elapsedMs / 1000;
+    const plat = this._getPlatformAt(me.x, me.z, tSec);
     if (plat) {
       if (plat.p.type === 'conveyor' && me.onGround) {
         me.x += plat.p.pushX * dt;
       }
+      if (plat.p.type === 'moving' && me.onGround) {
+        me.x += plat.pvx * dt;
+      }
       // Bám dốc mượt (cho phép sai số +0.35m khi đang đi trên dốc đỏ)
       if (me.vy <= 0 && me.y <= plat.y + 0.35 && me.y >= plat.y - 1.5) {
         me.y = plat.y;
-        me.vy = 0;
-        me.onGround = true;
+        if (plat.p.type === 'trampoline') {
+          me.vy = 16.2;
+          me.onGround = false;
+          this.soundFX.bounce();
+        } else {
+          me.vy = 0;
+          me.onGround = true;
+        }
       } else if (me.y > plat.y + 0.35) {
         me.onGround = false;
       }
@@ -469,12 +541,24 @@ export class GlassGameEngine {
       me.z += (dz / dist) * pull;
     }
 
-    // 4. Va chạm ống trụ trên băng chuyền
-    const tSec = this.sim.elapsedMs / 1000;
+    // 4. Va chạm ống trụ & thanh quét xoay 360°
     for (const d of this.drums) {
       const dxPos = Math.sin(tSec * d.speed + d.phase) * d.range;
       if (Math.abs(me.z - d.z) < 1.1 && Math.abs(me.x - dxPos) < 0.9 && Math.abs(me.y - d.y) < 1.0) {
         this._breakGlass('Va trúng ống trụ rồi!! 💥');
+      }
+    }
+    for (const sp of this.spinners) {
+      const ang = tSec * sp.speed + sp.phase;
+      const rx = me.x - sp.x;
+      const rz = me.z - sp.z;
+      const distCenter = Math.hypot(rx, rz);
+      if (distCenter < sp.radius && Math.abs(me.y - sp.y) < 0.65) {
+        // Khoảng cách vuông góc từ người chơi tới thanh xoay
+        const perp = Math.abs(rx * Math.sin(ang) + rz * Math.cos(ang));
+        if (perp < 0.45) {
+          this._breakGlass('Bị thanh xoay quét trúng chân!! 🔄');
+        }
       }
     }
 
@@ -579,6 +663,24 @@ export class GlassGameEngine {
     const tSec = this.sim.elapsedMs / 1000;
     for (const item of this.drumMeshes) {
       item.mesh.position.x = Math.sin(tSec * item.d.speed + item.d.phase) * item.d.range;
+    }
+    for (const mp of this.movingPlatMeshes) {
+      mp.mesh.position.x = Math.sin(tSec * mp.p.moveSpeed + mp.p.movePhase) * mp.p.moveRange;
+    }
+    for (const bp of this.blinkPlatMeshes) {
+      const cyc = (tSec + (bp.p.phase || 0)) % (bp.p.period || 4.8);
+      if (cyc < 2.5) {
+        bp.mesh.visible = true;
+        bp.mesh.material.color.setHex(0x22d3ee);
+      } else if (cyc < 3.3) {
+        bp.mesh.visible = Math.floor(tSec * 12) % 2 === 0;
+        bp.mesh.material.color.setHex(0xfacc15); // Chớp vàng cảnh báo sắp biến mất!
+      } else {
+        bp.mesh.visible = false;
+      }
+    }
+    for (const sp of this.spinnerMeshes) {
+      sp.mesh.rotation.y = tSec * sp.sp.speed + sp.sp.phase;
     }
 
     const mx = (p1.x + p2.x) / 2;

@@ -282,6 +282,9 @@ let scene, camera, renderer;
 let logGroup, logCylinder;
 let jackLeft, jackRight;
 let swingerPivots = [];
+let movingBridgeMeshes = [];
+let boulderMeshes = [];
+let windVisuals = [];
 let clouds = [];
 let skyDome = null;
 
@@ -374,6 +377,9 @@ function loadLevel3D(levelIdx) {
   buildScenicBackground();
   buildCourse3D();
   resetSim();
+  if (currentLevel.hint) {
+    showBanner(currentLevel.name, currentLevel.hint);
+  }
 }
 
 function buildScenicBackground() {
@@ -500,6 +506,9 @@ function buildCourse3D() {
   // Thu thập vị trí cây thông để gộp thành InstancedMesh (chỉ 3 Draw Calls cho cả rừng!)
   const treePositions = [];
   const rockGeo = new THREE.DodecahedronGeometry(3.6, 0);
+  movingBridgeMeshes = [];
+  boulderMeshes = [];
+  windVisuals = [];
 
   for (const seg of currentLevel.segments) {
     const len = seg.zStart - seg.zEnd;
@@ -538,6 +547,16 @@ function buildCourse3D() {
           });
         }
       }
+    } else if (seg.type === 'moving') {
+      // Cầu gỗ di chuyển ngang qua vực
+      const bridgeMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(seg.halfWidth * 2, 1.0, slopeLen),
+        new THREE.MeshLambertMaterial({ color: 0xf59e0b })
+      );
+      bridgeMesh.position.set(0, midY - 0.5, midZ);
+      bridgeMesh.rotation.x = pitch;
+      worldGroup.add(bridgeMesh);
+      movingBridgeMeshes.push({ mesh: bridgeMesh, seg });
     } else {
       // Cặp thanh gỗ / băng hẹp bắc qua khe vực
       for (const railX of [-1.25, 1.25]) {
@@ -567,6 +586,38 @@ function buildCourse3D() {
       flag.position.set(-seg.halfWidth + 1.3, seg.yStart + 2.8, seg.zStart - 3);
       worldGroup.add(pole, flag);
     }
+  }
+
+  // Đá lăn khổng lồ
+  const boulderGeo = new THREE.DodecahedronGeometry(1.15, 0);
+  const boulderMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+  for (const b of (currentLevel.boulders || [])) {
+    const bm = new THREE.Mesh(boulderGeo, boulderMat);
+    worldGroup.add(bm);
+    boulderMeshes.push({ mesh: bm, b });
+  }
+
+  // Vùng gió lốc đẩy ngang
+  const windMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.65 });
+  const windGeo = new THREE.BoxGeometry(3.5, 0.12, 0.18);
+  for (const wz of (currentLevel.windZones || [])) {
+    for (let k = 0; k < 6; k++) {
+      const strip = new THREE.Mesh(windGeo, windMat);
+      const sz = wz.zStart - ((wz.zStart - wz.zEnd) * (k + 0.5)) / 6;
+      const gInfo = getGroundHeight(sz);
+      strip.position.set(0, (gInfo ? gInfo.y : 4) + 1.2 + (k % 2) * 0.8, sz);
+      worldGroup.add(strip);
+      windVisuals.push({ mesh: strip, wz, offset: k * 1.7 });
+    }
+  }
+
+  // Đệm tăng tốc neon vàng
+  const boostMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  for (const bp of (currentLevel.boostPads || [])) {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(bp.w, 0.12, bp.len), boostMat);
+    const gInfo = getGroundHeight(bp.z);
+    pad.position.set(0, (gInfo ? gInfo.y : bp.y) + 0.08, bp.z);
+    worldGroup.add(pad);
   }
 
   if (treePositions.length > 0) {
@@ -917,14 +968,36 @@ function updateHostPhysics(dt) {
   sim.z += -Math.cos(sim.yaw) * forwardSpeed * dt;
   sim.roll -= forwardSpeed * dt * 1.8;
 
-  // Kiểm tra mặt đường / cầu gỗ hẹp
+  // Kiểm tra mặt đường / cầu gỗ hẹp / cầu di chuyển ngang
+  const tSec = sim.elapsedMs / 1000;
   const gInfo = getGroundHeight(sim.z);
   let supported = false;
   if (gInfo) {
     if (gInfo.seg.type === 'wide') {
       supported = Math.abs(sim.x) <= gInfo.seg.halfWidth - 0.35;
+    } else if (gInfo.seg.type === 'moving') {
+      const bx = Math.sin(tSec * gInfo.seg.moveSpeed + gInfo.seg.movePhase) * gInfo.seg.moveRange;
+      const bvx = Math.cos(tSec * gInfo.seg.moveSpeed + gInfo.seg.movePhase) * gInfo.seg.moveRange * gInfo.seg.moveSpeed;
+      supported = Math.abs(sim.x - bx) <= gInfo.seg.halfWidth;
+      if (supported) sim.x += bvx * dt;
     } else {
       supported = Math.abs(sim.x) <= gInfo.seg.halfWidth && Math.abs(sim.yaw) < 0.72;
+    }
+  }
+
+  // Vùng gió lốc đẩy ngang
+  for (const wz of (currentLevel.windZones || [])) {
+    if (sim.z <= wz.zStart && sim.z >= wz.zEnd) {
+      sim.x += wz.forceX * dt;
+    }
+  }
+
+  // Đệm tăng tốc bất ngờ
+  for (const bp of (currentLevel.boostPads || [])) {
+    if (Math.abs(sim.z - bp.z) < bp.len / 2 && Math.abs(sim.x) < bp.w / 2) {
+      sim.vL = Math.max(sim.vL, bp.power);
+      sim.vR = Math.max(sim.vR, bp.power);
+      window.SoundFX.bounce();
     }
   }
 
@@ -949,7 +1022,6 @@ function updateHostPhysics(dt) {
   }
 
   // Va chạm bẫy khúc gỗ gai đung đưa
-  const tSec = sim.elapsedMs / 1000;
   for (const sw of currentLevel.swingers) {
     const angle = Math.sin(tSec * sw.speed + sw.phase) * 0.75;
     const swX = Math.sin(angle) * sw.length;
@@ -959,6 +1031,16 @@ function updateHostPhysics(dt) {
     const dy = Math.abs(sim.y - swY);
     if (dz < 1.15 && dx < 2.2 && dy < 1.3) {
       triggerFall('Ăn trọn khúc gỗ gai!! 🌵');
+    }
+  }
+
+  // Va chạm đá lăn khổng lồ
+  for (const b of (currentLevel.boulders || [])) {
+    const span = Math.max(10, b.zEnd - b.zStart);
+    const progress = ((tSec * b.speed + b.phase * 6) % span);
+    const bz = b.zStart + progress;
+    if (Math.abs(sim.z - bz) < 1.35 && Math.abs(sim.x - b.laneX) < 1.85) {
+      triggerFall('Bị đá lăn đè bẹp rồi!! 🪨');
     }
   }
 
@@ -1002,10 +1084,24 @@ function animateVisuals(dt) {
     jackRight.userData.armR.rotation.z = -0.65 - bob * 1.6;
   }
 
-  // Bẫy đung đưa
+  // Bẫy đung đưa, cầu di chuyển, đá lăn & gió lốc
   const tSec = sim.elapsedMs / 1000;
   for (const item of swingerPivots) {
     item.pivot.rotation.z = Math.sin(tSec * item.sw.speed + item.sw.phase) * 0.75;
+  }
+  for (const mb of movingBridgeMeshes) {
+    mb.mesh.position.x = Math.sin(tSec * mb.seg.moveSpeed + mb.seg.movePhase) * mb.seg.moveRange;
+  }
+  for (const bm of boulderMeshes) {
+    const span = Math.max(10, bm.b.zEnd - bm.b.zStart);
+    const bz = bm.b.zStart + ((tSec * bm.b.speed + bm.b.phase * 6) % span);
+    const gInfo = getGroundHeight(bz);
+    bm.mesh.position.set(bm.b.laneX, (gInfo ? gInfo.y : 4) + 1.15, bz);
+    bm.mesh.rotation.x += dt * 5;
+  }
+  for (const wv of windVisuals) {
+    const dir = wv.wz.forceX >= 0 ? 1 : -1;
+    wv.mesh.position.x = (((tSec * 9 * dir + wv.offset) % 10) + 10) % 10 - 5;
   }
 
   // Mây trôi & bầu trời theo nhân vật

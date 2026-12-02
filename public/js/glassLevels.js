@@ -1,5 +1,11 @@
 /**
- * 12 màn chơi 3D cho "Ship Tấm Kính 3D (Carry The Glass VN)" qua 4 vùng biển đảo.
+ * 12 màn chơi 3D với các cơ chế & chướng ngại vật riêng biệt cho "Ship Tấm Kính 3D":
+ * - Băng chuyền đẩy ngang (conveyor) & Ống trụ lăn (drums)
+ * - Dốc đỏ nhảy xa (ramp)
+ * - Sàn di chuyển ngang qua biển (moving)
+ * - Thanh quét xoay 360° kiểu Fall Guys (spinners)
+ * - Đệm nhún lò xo bật cao lên tầng trên (trampoline)
+ * - Sàn kính tàng hình theo nhịp (blink)
  */
 const GLASS_BIOMES = [
   {
@@ -32,80 +38,100 @@ const GLASS_BIOMES = [
   }
 ];
 
-const GLASS_NAMES = [
-  'Bến Cảng Khởi Đầu',
-  'Băng Chuyền Nhiệt Đới',
-  'Cú Nhảy Vượt Sóng',
-  'Cảng Biển Hoàng Hôn',
-  'Đảo Chiều Băng Chuyền',
-  'Dốc Đỏ Liên Hoàn',
-  'Đêm Đèn Hải Đăng',
-  'Cầu Kính Ánh Trăng',
-  'Mê Cung Ống Trụ',
-  'Vịnh Dung Nham Đỏ',
-  'Băng Chuyền Siêu Tốc',
-  'Thử Thách Giao Kính Cuối'
+const GLASS_META = [
+  { name: 'Bến Cảng Khởi Đầu', hint: 'Nhảy qua khe biển & né ống trụ!' },
+  { name: 'Băng Chuyền Nhiệt Đới', hint: '🔄 Thanh quét xoay 360° — nhảy qua cùng lúc!' },
+  { name: 'Đệm Lò Xo Vượt Sóng', hint: '⚡ Dẫm đệm lò xo tím để bật lên tầng cao!' },
+  { name: 'Cảng Biển Hoàng Hôn', hint: '🏗️ Sàn vàng di chuyển ngang qua khe biển!' },
+  { name: 'Đảo Chiều Băng Chuyền', hint: '🔄 Thanh quét xoay + Băng chuyền ngược chiều!' },
+  { name: 'Dốc Đỏ Liên Hoàn', hint: '⚡ Lò xo bật cao + Dốc đỏ nhảy xa!' },
+  { name: 'Đêm Đèn Hải Đăng', hint: '✨ Sàn kính tàng hình theo nhịp — canh giờ chạy!' },
+  { name: 'Cầu Kính Ánh Trăng', hint: '🏗️ Sàn di chuyển + 🔄 Thanh quét xoay!' },
+  { name: 'Mê Cung Ống Trụ', hint: '✨ Sàn ẩn + Ống trụ lăn tốc độ cao!' },
+  { name: 'Vịnh Dung Nham Đỏ', hint: '⚡ Lò xo qua hồ dung nham + Sàn di chuyển!' },
+  { name: 'Băng Chuyền Siêu Tốc', hint: '🔄 Thanh quét đôi + Băng chuyền siêu tốc!' },
+  { name: 'Thử Thách Giao Kính Cuối', hint: '🔥 TỔNG HỢP TẤT CẢ BẪY SHIP KÍNH!' }
 ];
 
 function buildGlassLevel(idx) {
   const chapter = Math.floor(idx / 3); // 0..3
   const stage = idx % 3; // 0..2
   const biome = GLASS_BIOMES[chapter];
+  const meta = GLASS_META[idx];
 
   const platforms = [];
   const checkpoints = [{ x: 0, y: 2.0, z: 0 }];
   const drums = [];
+  const spinners = [];
 
   let curZ = 6;
   let curY = 2.0;
-  const baseW = Math.max(3.1, 4.5 - idx * 0.1);
-  const gapSize = Math.min(5.2, 3.6 + idx * 0.12);
-  const convPush = 1.6 + idx * 0.16;
+  const baseW = Math.max(3.2, 4.5 - idx * 0.08);
+  const gapSize = Math.min(4.8, 3.6 + idx * 0.08);
 
   // Bến khởi đầu
-  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 20, yStart: curY, yEnd: curY, halfW: baseW, type: 'blue' });
-  curZ -= 20 + gapSize;
+  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 18, yStart: curY, yEnd: curY, halfW: baseW, type: 'blue' });
+  curZ -= 18 + gapSize;
 
-  // Cụm 1: Băng chuyền + Ống trụ lăn
-  const convCount = 1 + (stage >= 1 ? 1 : 0) + (chapter >= 2 ? 1 : 0);
-  for (let c = 0; c < convCount; c++) {
-    const len = 18;
-    const pushDir = c % 2 === 0 ? 1 : -1;
+  // Chặng 1: Chọn cơ chế theo màn
+  if ([2, 5, 9, 11].includes(idx)) {
+    // Cơ chế ĐỆM LÒ XO bật lên tầng cao!
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 12, yStart: curY, yEnd: curY, halfW: baseW, type: 'trampoline' });
+    curZ -= 12 + 4.5;
+    curY += 3.8; // Tầng trên cao hơn hẳn!
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 18, yStart: curY, yEnd: curY, halfW: baseW, type: 'blue' });
+    curZ -= 18 + 3.2;
+  } else if ([3, 7, 11].includes(idx)) {
+    // Cơ chế SÀN DI CHUYỂN NGANG
     platforms.push({
-      x: 0, zStart: curZ, zEnd: curZ - len,
-      yStart: curY, yEnd: curY,
-      halfW: Math.max(3.0, baseW - 0.3),
-      type: 'conveyor',
-      pushX: pushDir * convPush
+      x: 0, zStart: curZ, zEnd: curZ - 14, yStart: curY, yEnd: curY,
+      halfW: 3.1, type: 'moving', moveRange: 3.4, moveSpeed: 1.2 + chapter * 0.2, movePhase: idx
     });
-    drums.push({
-      z: curZ - len / 2,
-      y: curY + 0.6,
-      speed: 2.0 + idx * 0.12 + c * 0.2,
-      range: Math.max(2.4, baseW - 0.8),
-      phase: c * 1.9 + idx
+    curZ -= 14 + 3.6;
+    platforms.push({
+      x: 0, zStart: curZ, zEnd: curZ - 14, yStart: curY, yEnd: curY,
+      halfW: 3.1, type: 'moving', moveRange: 3.4, moveSpeed: 1.3 + chapter * 0.2, movePhase: idx + Math.PI
     });
-    curZ -= len + 3.2;
+    curZ -= 14 + 3.2;
+  } else {
+    // Băng chuyền + Ống trụ lăn
+    const push = 1.7 + idx * 0.14;
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 20, yStart: curY, yEnd: curY, halfW: baseW - 0.2, type: 'conveyor', pushX: push });
+    drums.push({ z: curZ - 10, y: curY + 0.6, speed: 2.1 + idx * 0.1, range: 2.8, phase: idx });
+    curZ -= 20 + 3.2;
   }
 
   // Checkpoint 1
   platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 12, yStart: curY, yEnd: curY, halfW: 4.6, type: 'blue', checkpoint: 1 });
   checkpoints.push({ x: 0, y: curY, z: curZ - 6 });
-  curZ -= 14;
+  curZ -= 15;
 
-  // Cụm 2: Dốc đỏ nhảy xa qua khe biển
-  const rampCount = 1 + (stage === 2 || chapter >= 1 ? 1 : 0);
-  for (let r = 0; r < rampCount; r++) {
-    const rLen = 15;
-    const rise = 2.2;
-    platforms.push({
-      x: 0, zStart: curZ, zEnd: curZ - rLen,
-      yStart: curY, yEnd: curY + rise,
-      halfW: Math.max(2.9, baseW - 0.4),
-      type: 'ramp'
+  // Chặng 2: Thanh quét xoay 360° HOẶC Sàn tàng hình theo nhịp HOẶC Dốc đỏ
+  if ([1, 4, 7, 10, 11].includes(idx)) {
+    // Sàn đấu Thanh Quét Xoay 360°
+    const spinPlatLen = 24;
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - spinPlatLen, yStart: curY, yEnd: curY, halfW: 4.4, type: 'blue' });
+    spinners.push({
+      x: 0, y: curY + 0.45, z: curZ - 12,
+      radius: 4.2, speed: 1.65 + chapter * 0.28, phase: idx
     });
-    curY += rise - 0.8;
-    curZ -= rLen + gapSize + 0.8;
+    curZ -= spinPlatLen + 3.4;
+  }
+
+  if ([6, 8, 11].includes(idx)) {
+    // 2 Sàn kính tàng hình theo nhịp!
+    for (let b = 0; b < 2; b++) {
+      platforms.push({
+        x: 0, zStart: curZ, zEnd: curZ - 13, yStart: curY, yEnd: curY,
+        halfW: 3.4, type: 'blink', period: 4.8, phase: b * 2.2
+      });
+      curZ -= 13 + 3.2;
+    }
+  } else {
+    // Dốc đỏ nhảy xa
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 15, yStart: curY, yEnd: curY + 2.2, halfW: 3.6, type: 'ramp' });
+    curY += 1.4;
+    curZ -= 15 + gapSize + 0.6;
   }
 
   // Checkpoint 2
@@ -113,25 +139,11 @@ function buildGlassLevel(idx) {
   checkpoints.push({ x: 0, y: curY, z: curZ - 6 });
   curZ -= 14;
 
-  // Cầu hẹp về Tháp Hải Đăng
-  const bridgeLen = 26 + stage * 5;
-  platforms.push({
-    x: 0, zStart: curZ, zEnd: curZ - bridgeLen,
-    yStart: curY, yEnd: curY + 1.4,
-    halfW: Math.max(2.3, 3.0 - idx * 0.05),
-    type: 'blue'
-  });
-  if (idx >= 3) {
-    drums.push({
-      z: curZ - bridgeLen / 2,
-      y: curY + 1.3,
-      speed: 2.3 + idx * 0.1,
-      range: 2.2,
-      phase: idx * 1.3
-    });
-  }
-  curY += 1.4;
-  curZ -= bridgeLen + 2.5;
+  // Cầu cuối về Tháp Hải Đăng
+  const bridgeLen = 22 + stage * 4;
+  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - bridgeLen, yStart: curY, yEnd: curY + 1.2, halfW: Math.max(2.5, 3.1 - idx * 0.04), type: 'blue' });
+  curY += 1.2;
+  curZ -= bridgeLen + 2.4;
 
   // Đảo Đích Hải Đăng
   const finishZ = curZ - 8;
@@ -139,13 +151,15 @@ function buildGlassLevel(idx) {
 
   return {
     id: idx,
-    name: `Kính ${idx + 1}/12: ${GLASS_NAMES[idx]} ${biome.tag}`,
+    name: `Kính ${idx + 1}/12: ${meta.name} ${biome.tag}`,
+    hint: meta.hint,
     ...biome,
     finishZ,
     finishY: curY,
     platforms,
     checkpoints,
-    drums
+    drums,
+    spinners
   };
 }
 
