@@ -7,7 +7,9 @@ const { Server } = require('socket.io');
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: '*' }
+  cors: { origin: '*' },
+  pingTimeout: 20000,
+  pingInterval: 10000
 });
 
 const PORT = process.env.PORT || 3000;
@@ -54,7 +56,8 @@ function sanitizePlayer(p) {
     id: p.id,
     slot: p.slot,
     name: p.name,
-    side: p.slot === 0 ? 'Trái 🪵' : 'Phải 🪵'
+    side: p.slot === 0 ? 'Trái 🪵' : 'Phải 🪵',
+    online: !p.disconnected
   };
 }
 
@@ -68,23 +71,39 @@ function getRoomSnapshot(room) {
   };
 }
 
+// Dọn dẹp phòng trống quá 2 phút (giúp điện thoại chuyển sang Zalo gửi mã không bị mất phòng)
+setInterval(() => {
+  const now = Date.now();
+  for (const [code, room] of rooms.entries()) {
+    const allOffline = room.players.every((p) => p.disconnected);
+    if (allOffline && now - (room.lastActiveAt || now) > 120000) {
+      rooms.delete(code);
+    }
+  }
+}, 15000);
+
 io.on('connection', (socket) => {
   let currentRoomCode = null;
 
-  socket.on('createRoom', ({ name }, callback) => {
+  socket.on('createRoom', ({ name, token }, callback) => {
     const code = generateRoomCode();
     const playerName = (name || 'Tiều Phu 1').trim().slice(0, 14) || 'Tiều Phu 1';
+    const playerToken = token || socket.id;
 
     const room = {
       code,
       status: 'lobby',
       gameType: 'log',
       levelIndex: 0,
+      lastActiveAt: Date.now(),
       players: [
         {
           id: socket.id,
+          token: playerToken,
           slot: 0,
-          name: playerName
+          name: playerName,
+          disconnected: false,
+          disconnectTimer: null
         }
       ]
     };
@@ -94,19 +113,42 @@ io.on('connection', (socket) => {
     socket.join(code);
 
     if (typeof callback === 'function') {
-      callback({ ok: true, slot: 0, room: getRoomSnapshot(room) });
+      callback({ ok: true, slot: 0, token: playerToken, room: getRoomSnapshot(room) });
     }
   });
 
-  socket.on('joinRoom', ({ code, name }, callback) => {
-    const cleanCode = (code || '').trim().toUpperCase();
+  socket.on('joinRoom', ({ code, name, token }, callback) => {
+    const cleanCode = (code || '').replace(/\s+/g, '').toUpperCase();
     const room = rooms.get(cleanCode);
 
     if (!room) {
       if (typeof callback === 'function') {
-        callback({ ok: false, error: 'Không tìm thấy phòng có mã này!' });
+        callback({ ok: false, error: `Không tìm thấy phòng "${cleanCode}"! Hãy kiểm tra lại mã.` });
       }
       return;
+    }
+
+    room.lastActiveAt = Date.now();
+
+    // Nếu người chơi cũ kết nối lại bằng token
+    if (token) {
+      const existing = room.players.find((p) => p.token === token);
+      if (existing) {
+        if (existing.disconnectTimer) {
+          clearTimeout(existing.disconnectTimer);
+          existing.disconnectTimer = null;
+        }
+        existing.id = socket.id;
+        existing.disconnected = false;
+        currentRoomCode = cleanCode;
+        socket.join(cleanCode);
+        const snapshot = getRoomSnapshot(room);
+        if (typeof callback === 'function') {
+          callback({ ok: true, slot: existing.slot, token: existing.token, room: snapshot });
+        }
+        io.to(cleanCode).emit('roomUpdated', snapshot);
+        return;
+      }
     }
 
     if (room.players.length >= 2) {
@@ -117,10 +159,14 @@ io.on('connection', (socket) => {
     }
 
     const playerName = (name || 'Tiều Phu 2').trim().slice(0, 14) || 'Tiều Phu 2';
+    const playerToken = token || socket.id;
     room.players.push({
       id: socket.id,
+      token: playerToken,
       slot: 1,
-      name: playerName
+      name: playerName,
+      disconnected: false,
+      disconnectTimer: null
     });
 
     currentRoomCode = cleanCode;
@@ -128,7 +174,36 @@ io.on('connection', (socket) => {
 
     const snapshot = getRoomSnapshot(room);
     if (typeof callback === 'function') {
-      callback({ ok: true, slot: 1, room: snapshot });
+      callback({ ok: true, slot: 1, token: playerToken, room: snapshot });
+    }
+    io.to(cleanCode).emit('roomUpdated', snapshot);
+  });
+
+  socket.on('rejoinRoom', ({ code, token }, callback) => {
+    const cleanCode = (code || '').replace(/\s+/g, '').toUpperCase();
+    const room = rooms.get(cleanCode);
+    if (!room) {
+      if (typeof callback === 'function') callback({ ok: false });
+      return;
+    }
+    const player = room.players.find((p) => p.token === token);
+    if (!player) {
+      if (typeof callback === 'function') callback({ ok: false });
+      return;
+    }
+    if (player.disconnectTimer) {
+      clearTimeout(player.disconnectTimer);
+      player.disconnectTimer = null;
+    }
+    player.id = socket.id;
+    player.disconnected = false;
+    room.lastActiveAt = Date.now();
+    currentRoomCode = cleanCode;
+    socket.join(cleanCode);
+
+    const snapshot = getRoomSnapshot(room);
+    if (typeof callback === 'function') {
+      callback({ ok: true, slot: player.slot, room: snapshot });
     }
     io.to(cleanCode).emit('roomUpdated', snapshot);
   });
@@ -137,6 +212,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.players[0]?.id !== socket.id) return;
     room.gameType = gameType === 'glass' ? 'glass' : 'log';
+    room.lastActiveAt = Date.now();
     io.to(room.code).emit('roomUpdated', getRoomSnapshot(room));
   });
 
@@ -144,6 +220,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.players[0]?.id !== socket.id) return;
     room.levelIndex = Math.max(0, Math.min(15, Number(idx) || 0));
+    room.lastActiveAt = Date.now();
     io.to(room.code).emit('roomUpdated', getRoomSnapshot(room));
   });
 
@@ -151,19 +228,18 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.players.length < 2) return;
     room.status = 'playing';
+    room.lastActiveAt = Date.now();
     io.to(room.code).emit('gameStarted', getRoomSnapshot(room));
   });
 
-  // Người chơi 2 (slot 1) gửi input Tiến/Lùi cho Host (slot 0) xử lý vật lý chung
   socket.on('playerInput', (inputState) => {
     if (!currentRoomCode) return;
-    socket.to(currentRoomCode).emit('partnerInput', inputState);
+    socket.to(currentRoomCode).volatile.emit('partnerInput', inputState);
   });
 
-  // Host (slot 0) đồng bộ trạng thái 3D của khúc gỗ & bẫy cho Người chơi 2
   socket.on('worldState', (state) => {
     if (!currentRoomCode) return;
-    socket.to(currentRoomCode).emit('worldState', state);
+    socket.to(currentRoomCode).volatile.emit('worldState', state);
   });
 
   socket.on('sendEmote', ({ emoji, text }) => {
@@ -208,20 +284,36 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room) return;
 
-    room.players = room.players.filter((p) => p.id !== socket.id);
-    if (room.players.length === 0) {
-      rooms.delete(currentRoomCode);
-    } else {
-      room.players[0].slot = 0;
-      room.status = 'lobby';
-      io.to(currentRoomCode).emit('partnerDisconnected', getRoomSnapshot(room));
-    }
+    const player = room.players.find((p) => p.id === socket.id);
+    if (!player) return;
+
+    player.disconnected = true;
+    room.lastActiveAt = Date.now();
+
+    // Nếu đang ở sảnh chờ (lobby), giữ phòng 90s để điện thoại chuyển sang Zalo gửi mã không bị mất phòng
+    const graceMs = room.status === 'lobby' ? 90000 : 10000;
+    player.disconnectTimer = setTimeout(() => {
+      const r = rooms.get(room.code);
+      if (!r) return;
+      r.players = r.players.filter((p) => p.token !== player.token);
+      if (r.players.length === 0) {
+        rooms.delete(r.code);
+      } else {
+        r.players[0].slot = 0;
+        if (r.status !== 'lobby') {
+          r.status = 'lobby';
+          io.to(r.code).emit('partnerDisconnected', getRoomSnapshot(r));
+        } else {
+          io.to(r.code).emit('roomUpdated', getRoomSnapshot(r));
+        }
+      }
+    }, graceMs);
   });
 });
 
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`\n🪵 Server "Log Riders VN - Lăn Khúc Gỗ" đang chạy tại:`);
+    console.log(`\n🎮 Server "Đôi Bạn Tấu Hài 3D" đang chạy tại:`);
     console.log(`   - Máy tính:   http://localhost:${PORT}`);
     for (const url of getLanUrls(PORT)) {
       console.log(`   - Điện thoại: ${url}`);

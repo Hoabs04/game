@@ -449,6 +449,23 @@ export class GlassGameEngine {
     }
   }
 
+  interpolateRemote(dt) {
+    if (!this.targetSim) return;
+    const k = Math.min(1, dt * 16);
+    const t = this.targetSim;
+    this.sim.p1.x += (t.p1.x - this.sim.p1.x) * k;
+    this.sim.p1.y += (t.p1.y - this.sim.p1.y) * k;
+    this.sim.p1.z += (t.p1.z - this.sim.p1.z) * k;
+    this.sim.p1.onGround = t.p1.onGround;
+    this.sim.p2.x += (t.p2.x - this.sim.p2.x) * k;
+    this.sim.p2.y += (t.p2.y - this.sim.p2.y) * k;
+    this.sim.p2.z += (t.p2.z - this.sim.p2.z) * k;
+    this.sim.p2.onGround = t.p2.onGround;
+    this.sim.falls = t.falls;
+    this.sim.elapsedMs = t.elapsedMs;
+    this.sim.brokenTimer = t.brokenTimer;
+  }
+
   animate(camera, dt) {
     const { p1, p2 } = this.sim;
     this.worker1.position.set(p1.x, p1.y, p1.z);

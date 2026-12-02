@@ -57,8 +57,13 @@ const canvas = document.getElementById('gameCanvas');
 // ============ MULTIPLAYER STATE ============
 let mySlot = 0;
 let roomData = null;
+let myToken = sessionStorage.getItem('coOpToken') || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+sessionStorage.setItem('coOpToken', myToken);
 let partnerInput = 0;
 let partnerGlassInput = { x: 0, z: 0, jump: false };
+let lastSentLogIn = null;
+let lastSentGlassIn = { x: 0, z: 0 };
+let targetLogSim = null;
 let activeGameType = 'log';
 let glassEngine = null;
 let gameActive = false;
@@ -82,7 +87,7 @@ fetch('/api/info')
 
 createRoomBtn.addEventListener('click', () => {
   lobbyError.classList.add('hidden');
-  socket.emit('createRoom', { name: playerNameInput.value }, (res) => {
+  socket.emit('createRoom', { name: playerNameInput.value, token: myToken }, (res) => {
     if (res && res.ok) {
       mySlot = res.slot;
       enterWaitingRoom(res.room);
@@ -94,12 +99,12 @@ createRoomBtn.addEventListener('click', () => {
 
 joinRoomBtn.addEventListener('click', () => {
   lobbyError.classList.add('hidden');
-  const code = roomCodeInput.value.trim().toUpperCase();
+  const code = roomCodeInput.value.replace(/\s+/g, '').toUpperCase();
   if (code.length !== 4) {
     showLobbyError('Mã phòng phải gồm 4 ký tự nha đại ka!');
     return;
   }
-  socket.emit('joinRoom', { code, name: playerNameInput.value }, (res) => {
+  socket.emit('joinRoom', { code, name: playerNameInput.value, token: myToken }, (res) => {
     if (res && res.ok) {
       mySlot = res.slot;
       enterWaitingRoom(res.room);
@@ -268,8 +273,8 @@ function initThree() {
   scene.fog = new THREE.Fog(0xb6e3ff, 48, 175);
 
   camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 320);
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   const hemi = new THREE.HemisphereLight(0xfff8e7, 0x2d5a27, 1.05);
@@ -952,20 +957,27 @@ function loop(now) {
         glassEngine.updateHost(dt, myGIn, partnerGlassInput);
         partnerGlassInput.jump = false;
         netTimer += dt;
-        if (netTimer >= 0.033) {
+        if (netTimer >= 0.04) {
           netTimer = 0;
-          socket.emit('worldState', glassEngine.sim);
+          const s = glassEngine.sim;
+          socket.volatile.emit('worldState', {
+            p1: { x: +s.p1.x.toFixed(2), y: +s.p1.y.toFixed(2), z: +s.p1.z.toFixed(2), onGround: s.p1.onGround },
+            p2: { x: +s.p2.x.toFixed(2), y: +s.p2.y.toFixed(2), z: +s.p2.z.toFixed(2), onGround: s.p2.onGround },
+            falls: s.falls,
+            elapsedMs: Math.round(s.elapsedMs),
+            brokenTimer: +s.brokenTimer.toFixed(2)
+          });
         }
       } else {
+        glassEngine.interpolateRemote(dt);
         const gIn = glassControls.getInput();
-        if (gIn.jump) {
-          socket.emit('playerInput', gIn);
-        } else {
-          netTimer += dt;
-          if (netTimer >= 0.033) {
-            netTimer = 0;
-            socket.emit('playerInput', gIn);
-          }
+        const changed = gIn.jump || Math.abs(gIn.x - lastSentGlassIn.x) > 0.1 || Math.abs(gIn.z - lastSentGlassIn.z) > 0.1;
+        netTimer += dt;
+        if (changed || netTimer >= 0.05) {
+          netTimer = 0;
+          lastSentGlassIn = { x: gIn.x, z: gIn.z };
+          if (gIn.jump) socket.emit('playerInput', gIn);
+          else socket.volatile.emit('playerInput', gIn);
         }
       }
       const hud = glassEngine.animate(camera, dt);
@@ -981,23 +993,43 @@ function loop(now) {
       if (mySlot === 0) {
         updateHostPhysics(dt);
         netTimer += dt;
-        if (netTimer >= 0.033) {
+        if (netTimer >= 0.04) {
           netTimer = 0;
-          socket.emit('worldState', {
-            x: sim.x, y: sim.y, z: sim.z,
-            yaw: sim.yaw, roll: sim.roll,
-            vL: sim.vL, vR: sim.vR,
+          socket.volatile.emit('worldState', {
+            x: +sim.x.toFixed(2),
+            y: +sim.y.toFixed(2),
+            z: +sim.z.toFixed(2),
+            yaw: +sim.yaw.toFixed(3),
+            roll: +sim.roll.toFixed(2),
+            vL: +sim.vL.toFixed(2),
+            vR: +sim.vR.toFixed(2),
             falls: sim.falls,
-            elapsedMs: sim.elapsedMs,
-            ragdollTimer: sim.ragdollTimer,
-            ragdollSpin: sim.ragdollSpin
+            elapsedMs: Math.round(sim.elapsedMs),
+            ragdollTimer: +sim.ragdollTimer.toFixed(2),
+            ragdollSpin: +sim.ragdollSpin.toFixed(2)
           });
         }
       } else {
+        if (targetLogSim) {
+          const k = Math.min(1, dt * 16);
+          sim.x += (targetLogSim.x - sim.x) * k;
+          sim.y += (targetLogSim.y - sim.y) * k;
+          sim.z += (targetLogSim.z - sim.z) * k;
+          sim.yaw += (targetLogSim.yaw - sim.yaw) * k;
+          sim.roll += (targetLogSim.roll - sim.roll) * k;
+          sim.vL = targetLogSim.vL;
+          sim.vR = targetLogSim.vR;
+          sim.falls = targetLogSim.falls;
+          sim.elapsedMs = targetLogSim.elapsedMs;
+          sim.ragdollTimer = targetLogSim.ragdollTimer;
+          sim.ragdollSpin = targetLogSim.ragdollSpin;
+        }
+        const curIn = controls.getInput();
         netTimer += dt;
-        if (netTimer >= 0.033) {
+        if (curIn !== lastSentLogIn || netTimer >= 0.05) {
           netTimer = 0;
-          socket.emit('playerInput', controls.getInput());
+          lastSentLogIn = curIn;
+          socket.volatile.emit('playerInput', curIn);
         }
       }
 
@@ -1010,6 +1042,17 @@ function loop(now) {
 }
 
 // ============ SOCKET GAME EVENTS ============
+socket.on('connect', () => {
+  if (roomData && roomData.code) {
+    socket.emit('rejoinRoom', { code: roomData.code, token: myToken }, (res) => {
+      if (res && res.ok) {
+        mySlot = res.slot;
+        updateWaitingRoom(res.room);
+      }
+    });
+  }
+});
+
 socket.on('roomUpdated', (room) => updateWaitingRoom(room));
 
 socket.on('gameStarted', (room) => {
@@ -1044,14 +1087,15 @@ socket.on('worldState', (st) => {
       window.SoundFX.squish();
       showBanner('CHOANG!! VỠ KÍNH RỒI 💥🪟', 'Hồi sinh tại Checkpoint...');
     }
-    glassEngine.sim = st;
+    glassEngine.targetSim = st;
     return;
   }
   if (st.falls > sim.falls) {
     window.SoundFX.squish();
     showBanner('UI DỒI ÔI!! 🤣', 'Hồi sinh tại Checkpoint...');
   }
-  Object.assign(sim, st);
+  if (!targetLogSim) Object.assign(sim, st);
+  targetLogSim = st;
 });
 
 socket.on('emoteReceived', ({ slot, emoji, text }) => {
