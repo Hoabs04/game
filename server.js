@@ -247,6 +247,12 @@ io.on('connection', (socket) => {
     socket.to(currentRoomCode).emit('glassBroken', { reason, falls });
   });
 
+  // WebRTC Voice Chat signaling giữa 2 người trong phòng
+  socket.on('voiceSignal', (payload) => {
+    if (!currentRoomCode) return;
+    socket.to(currentRoomCode).emit('voiceSignal', payload);
+  });
+
   socket.on('sendEmote', ({ emoji, text }) => {
     const room = rooms.get(currentRoomCode);
     if (!room) return;

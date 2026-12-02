@@ -41,6 +41,8 @@ const floatingEmotes = document.getElementById('floatingEmotes');
 
 const emoteToggleBtn = document.getElementById('emoteToggleBtn');
 const emoteDrawer = document.getElementById('emoteDrawer');
+const micToggleBtn = document.getElementById('micToggleBtn');
+const lobbyMicBtn = document.getElementById('lobbyMicBtn');
 const soundToggleBtn = document.getElementById('soundToggleBtn');
 const restartBtn = document.getElementById('restartBtn');
 const dismissRotateBtn = document.getElementById('dismissRotateBtn');
@@ -206,6 +208,30 @@ document.querySelectorAll('.lvl-btn').forEach((btn) => {
 }
 
 // ============ HUD EVENTS ============
+const voiceChat = new window.VoiceChat(socket, ({ enabled, error }) => {
+  if (error) {
+    showLobbyError(error);
+    showBanner('🎙️ LỖI MICRO', error);
+  }
+  if (lobbyMicBtn) {
+    lobbyMicBtn.classList.toggle('mic-on', !!enabled);
+    lobbyMicBtn.textContent = enabled
+      ? '🎙️ Mic đang BẬT (Bấm để tắt)'
+      : '🎙️ Bật Mic nói chuyện: ĐANG TẮT';
+  }
+  if (micToggleBtn) {
+    micToggleBtn.classList.toggle('mic-on', !!enabled);
+    micToggleBtn.textContent = enabled ? '🎙️' : '🔇';
+  }
+});
+
+if (lobbyMicBtn) {
+  lobbyMicBtn.addEventListener('click', () => voiceChat.toggleMic());
+}
+if (micToggleBtn) {
+  micToggleBtn.addEventListener('click', () => voiceChat.toggleMic());
+}
+
 emoteToggleBtn.addEventListener('click', () => {
   emoteDrawer.classList.toggle('hidden');
 });

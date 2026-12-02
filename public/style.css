@@ -143,6 +143,21 @@ input[type="text"]:focus {
   margin-top: 10px;
 }
 
+.btn-mic {
+  background: rgba(255, 255, 255, 0.14);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  font-size: 13px;
+  padding: 10px;
+  margin-bottom: 4px;
+}
+
+.btn-mic.mic-on,
+.hud-btn.mic-on {
+  background: #16a34a;
+  border-color: #86efac;
+  box-shadow: 0 0 12px rgba(74, 222, 128, 0.75);
+}
+
 .btn-mini {
   background: rgba(255, 255, 255, 0.2);
   border: none;

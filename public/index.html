@@ -96,6 +96,7 @@
           </div>
         </div>
 
+        <button id="lobbyMicBtn" type="button" class="btn btn-mic">🎙️ Bật Mic nói chuyện: ĐANG TẮT</button>
         <button id="startGameBtn" class="btn btn-start" disabled>⏳ Chờ đủ 2 tiều phu...</button>
       </div>
     </div>
@@ -124,6 +125,7 @@
       <div class="hud-right">
         <div id="timerPlaque" class="wood-plaque timer-plaque">00:00:00</div>
         <div id="fallPlaque" class="wood-plaque fall-plaque">💀 0</div>
+        <button id="micToggleBtn" class="hud-btn" title="Bật/tắt Mic">🎙️</button>
         <button id="emoteToggleBtn" class="hud-btn">💬</button>
         <button id="soundToggleBtn" class="hud-btn">🔊</button>
         <button id="restartBtn" class="hud-btn">🔄</button>
@@ -204,9 +206,11 @@
     </div>
   </div>
 
+  <audio id="remoteAudio" autoplay playsinline></audio>
   <script src="/socket.io/socket.io.js"></script>
-  <script src="js/audio.js?v=7"></script>
-  <script src="js/controls.js?v=7"></script>
-  <script type="module" src="js/game.js?v=7"></script>
+  <script src="js/audio.js?v=8"></script>
+  <script src="js/controls.js?v=8"></script>
+  <script src="js/voice.js?v=8"></script>
+  <script type="module" src="js/game.js?v=8"></script>
 </body>
 </html>
