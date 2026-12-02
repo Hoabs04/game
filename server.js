@@ -242,6 +242,11 @@ io.on('connection', (socket) => {
     socket.to(currentRoomCode).volatile.emit('worldState', state);
   });
 
+  socket.on('glassBroken', ({ reason, falls }) => {
+    if (!currentRoomCode) return;
+    socket.to(currentRoomCode).emit('glassBroken', { reason, falls });
+  });
+
   socket.on('sendEmote', ({ emoji, text }) => {
     const room = rooms.get(currentRoomCode);
     if (!room) return;

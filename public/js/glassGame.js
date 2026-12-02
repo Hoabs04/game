@@ -5,13 +5,16 @@ import * as THREE from '/vendor/three/three.module.js';
  * 2 công nhân chibi mũ xanh/cam cùng khiêng 1 tấm kính vượt bệ nổi trên biển & băng chuyền.
  */
 export class GlassGameEngine {
-  constructor({ scene, worldGroup, showBanner, soundFX, onVictory, playerNames }) {
+  constructor({ scene, worldGroup, showBanner, soundFX, onVictory, onGlassBroken, playerNames, mySlot }) {
     this.scene = scene;
     this.worldGroup = worldGroup;
     this.showBanner = showBanner;
     this.soundFX = soundFX;
     this.onVictory = onVictory;
+    this.onGlassBroken = onGlassBroken;
     this.playerNames = playerNames || ['Người chơi 1', 'Người chơi 2'];
+    this.mySlot = mySlot || 0;
+    this.partnerTarget = null;
 
     this.finishZ = -205;
     this.platforms = [
@@ -122,17 +125,18 @@ export class GlassGameEngine {
     sun.add(halo);
     this.worldGroup.add(sun);
 
-    // 3. Mây trắng bồng bềnh
+    // 3. Mây trắng bồng bềnh (dùng chung geometry cho nhẹ)
     this.clouds = [];
     const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222222 });
-    for (let i = 0; i < 12; i++) {
+    const puffGeo = new THREE.SphereGeometry(2.5, 7, 6);
+    for (let i = 0; i < 6; i++) {
       const cg = new THREE.Group();
       for (let p = 0; p < 3; p++) {
-        const puff = new THREE.Mesh(new THREE.SphereGeometry(2.4 + (p % 2) * 0.8, 10, 10), cloudMat);
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
         puff.position.set((p - 1) * 2.2, (p % 2) * 0.7, 0);
         cg.add(puff);
       }
-      cg.position.set(-55 + (i * 27) % 110, 22 + (i % 4) * 5, 10 - i * 19);
+      cg.position.set(-55 + (i * 31) % 110, 22 + (i % 4) * 5, 10 - i * 32);
       this.worldGroup.add(cg);
       this.clouds.push({ mesh: cg, speed: 0.9 + (i % 3) * 0.35 });
     }
@@ -386,15 +390,22 @@ export class GlassGameEngine {
     return null;
   }
 
-  _breakGlass(reason) {
+  _breakGlass(reason, fromRemote = false) {
     if (this.sim.brokenTimer > 0 || this.sim.finished) return;
-    this.sim.brokenTimer = 1.4;
+    this.sim.brokenTimer = 1.3;
     this.sim.falls += 1;
     this.soundFX.squish();
-    this.showBanner('CHOANG!! VỠ KÍNH RỒI 💥🪟', reason);
+    this.showBanner('CHOANG!! VỠ KÍNH RỒI 💥🪟', reason || 'Hồi sinh tại Checkpoint...');
+    if (!fromRemote && this.onGlassBroken) {
+      this.onGlassBroken({ reason, falls: this.sim.falls });
+    }
   }
 
-  updateHost(dt, in1, in2) {
+  /**
+   * Mỗi máy tự mô phỏng nhân vật của CHÍNH MÌNH ở 60fps -> 0ms lag!
+   * Nhân vật đồng đội được nội suy siêu mượt từ mạng.
+   */
+  updateLocal(dt, myInput) {
     if (!this.sim.finished) this.sim.elapsedMs += dt * 1000;
 
     if (this.sim.brokenTimer > 0) {
@@ -403,75 +414,72 @@ export class GlassGameEngine {
         const cp = this.checkpoints[this.sim.checkpointIdx] || this.checkpoints[0];
         this.sim.p1 = { x: cp.x - 1.3, y: cp.y, z: cp.z, vy: 0, onGround: true };
         this.sim.p2 = { x: cp.x + 1.3, y: cp.y, z: cp.z, vy: 0, onGround: true };
+        this.partnerTarget = null;
       }
       return;
     }
 
-    const stepPlayer = (pl, inp) => {
-      pl.x += inp.x * 6.4 * dt;
-      pl.z += inp.z * 6.4 * dt;
-      if (inp.jump && pl.onGround) {
-        pl.vy = 10.6;
-        pl.onGround = false;
-        this.soundFX.jump();
+    const me = this.mySlot === 0 ? this.sim.p1 : this.sim.p2;
+    const other = this.mySlot === 0 ? this.sim.p2 : this.sim.p1;
+
+    // 1. Mô phỏng chính mình (0ms input lag!)
+    me.x += myInput.x * 6.5 * dt;
+    me.z += myInput.z * 6.5 * dt;
+    if (myInput.jump && me.onGround) {
+      me.vy = 10.6;
+      me.onGround = false;
+      this.soundFX.jump();
+    }
+    me.vy -= 24 * dt;
+    me.y += me.vy * dt;
+
+    const plat = this._getPlatformAt(me.x, me.z);
+    if (plat) {
+      if (plat.p.type === 'conveyor' && me.onGround) {
+        me.x += plat.p.pushX * dt;
       }
-      pl.vy -= 24 * dt;
-      pl.y += pl.vy * dt;
-
-      const plat = this._getPlatformAt(pl.x, pl.z);
-      if (plat) {
-        if (plat.p.type === 'conveyor' && pl.onGround) {
-          pl.x += plat.p.pushX * dt;
-        }
-        if (pl.y <= plat.y && pl.y >= plat.y - 1.5 && pl.vy <= 0) {
-          pl.y = plat.y;
-          pl.vy = 0;
-          pl.onGround = true;
-        }
-      } else {
-        pl.onGround = false;
+      if (me.y <= plat.y && me.y >= plat.y - 1.5 && me.vy <= 0) {
+        me.y = plat.y;
+        me.vy = 0;
+        me.onGround = true;
       }
-
-      if (pl.y < -3.5) {
-        this._breakGlass('Rớt xuống biển rồi ông ơi!! 🌊');
-      }
-    };
-
-    stepPlayer(this.sim.p1, in1);
-    stepPlayer(this.sim.p2, in2);
-
-    // Giữ 2 người bám kính tự nhiên (không vỡ khi nhảy lệch nhịp, chỉ kéo nhẹ nếu quá xa)
-    const dx = this.sim.p2.x - this.sim.p1.x;
-    const dz = this.sim.p2.z - this.sim.p1.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist > 3.6) {
-      const pull = (dist - 3.6) * 0.45;
-      const nx = dx / dist;
-      const nz = dz / dist;
-      this.sim.p1.x += nx * pull;
-      this.sim.p1.z += nz * pull;
-      this.sim.p2.x -= nx * pull;
-      this.sim.p2.z -= nz * pull;
+    } else {
+      me.onGround = false;
     }
 
-    // Va chạm ống trụ trên băng chuyền (cả người lẫn tấm kính)
+    if (me.y < -3.5) {
+      this._breakGlass('Rớt xuống biển rồi ông ơi!! 🌊');
+    }
+
+    // 2. Nội suy vị trí đồng đội mượt 60fps
+    if (this.partnerTarget) {
+      const k = 1 - Math.exp(-15 * dt);
+      other.x += (this.partnerTarget.x - other.x) * k;
+      other.y += (this.partnerTarget.y - other.y) * k;
+      other.z += (this.partnerTarget.z - other.z) * k;
+      other.onGround = this.partnerTarget.onGround;
+    }
+
+    // 3. Kéo nhẹ nếu đi xa đồng đội quá 3.8m để bám kính tự nhiên
+    const dx = other.x - me.x;
+    const dz = other.z - me.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 3.8) {
+      const pull = (dist - 3.8) * 0.35;
+      me.x += (dx / dist) * pull;
+      me.z += (dz / dist) * pull;
+    }
+
+    // 4. Va chạm ống trụ trên băng chuyền
     const tSec = this.sim.elapsedMs / 1000;
-    const glassMidX = (this.sim.p1.x + this.sim.p2.x) / 2;
-    const glassMidY = (this.sim.p1.y + this.sim.p2.y) / 2 + 0.8;
-    const glassMidZ = (this.sim.p1.z + this.sim.p2.z) / 2;
     for (const d of this.drums) {
       const dxPos = Math.sin(tSec * d.speed + d.phase) * d.range;
-      for (const pl of [this.sim.p1, this.sim.p2]) {
-        if (Math.abs(pl.z - d.z) < 1.1 && Math.abs(pl.x - dxPos) < 0.9 && Math.abs(pl.y - d.y) < 1.0) {
-          this._breakGlass('Va trúng ống trụ rồi!! 💥');
-        }
-      }
-      if (Math.abs(glassMidZ - d.z) < 1.0 && Math.abs(glassMidX - dxPos) < 1.4 && Math.abs(glassMidY - d.y) < 0.9) {
-        this._breakGlass('Tấm kính đập trúng ống trụ!! 💥');
+      if (Math.abs(me.z - d.z) < 1.1 && Math.abs(me.x - dxPos) < 0.9 && Math.abs(me.y - d.y) < 1.0) {
+        this._breakGlass('Va trúng ống trụ rồi!! 💥');
       }
     }
 
-    // Checkpoint
+    // 5. Checkpoint & Về Đích
     const midZ = (this.sim.p1.z + this.sim.p2.z) / 2;
     for (let i = 1; i < this.checkpoints.length; i++) {
       if (midZ <= this.checkpoints[i].z && this.sim.checkpointIdx < i) {
@@ -481,11 +489,33 @@ export class GlassGameEngine {
       }
     }
 
-    if (midZ <= this.finishZ && !this.sim.finished) {
+    if (midZ <= this.finishZ && !this.sim.finished && this.mySlot === 0) {
       this.sim.finished = true;
       this.soundFX.win();
       this.onVictory({ elapsedMs: this.sim.elapsedMs, falls: this.sim.falls });
     }
+  }
+
+  getMySyncPacket() {
+    const me = this.mySlot === 0 ? this.sim.p1 : this.sim.p2;
+    return {
+      x: +me.x.toFixed(2),
+      y: +me.y.toFixed(2),
+      z: +me.z.toFixed(2),
+      onGround: me.onGround,
+      elapsedMs: Math.round(this.sim.elapsedMs)
+    };
+  }
+
+  receivePartnerPacket(pkt) {
+    if (!pkt || pkt.x === undefined) return;
+    if (!this.partnerTarget) {
+      const other = this.mySlot === 0 ? this.sim.p2 : this.sim.p1;
+      other.x = pkt.x;
+      other.y = pkt.y;
+      other.z = pkt.z;
+    }
+    this.partnerTarget = pkt;
   }
 
   interpolateRemote(dt) {

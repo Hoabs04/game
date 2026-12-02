@@ -2,7 +2,7 @@ import * as THREE from '/vendor/three/three.module.js';
 import { LEVELS_3D } from './levels3d.js';
 import { GlassGameEngine } from './glassGame.js';
 
-const socket = io();
+const socket = io({ transports: ['websocket', 'polling'] });
 const controls = new window.LogControls();
 const glassControls = new window.GlassControls();
 
@@ -280,7 +280,7 @@ function initThree() {
 
   camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 320);
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+  renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   const hemi = new THREE.HemisphereLight(0xfff8e7, 0x2d5a27, 1.05);
@@ -993,7 +993,9 @@ function startSelectedGame(room) {
       showBanner,
       soundFX: window.SoundFX,
       playerNames: pNames,
-      onVictory: (stats) => socket.emit('courseVictory', stats)
+      mySlot,
+      onVictory: (stats) => socket.emit('courseVictory', stats),
+      onGlassBroken: (info) => socket.emit('glassBroken', info)
     });
     glassEngine.init();
   } else {
@@ -1015,34 +1017,16 @@ function loop(now) {
 
   if (gameActive && threeInitialized) {
     if (activeGameType === 'glass' && glassEngine) {
-      if (mySlot === 0) {
-        const myGIn = glassControls.getInput();
-        glassEngine.updateHost(dt, myGIn, partnerGlassInput);
-        partnerGlassInput.jump = false;
-        netTimer += dt;
-        if (netTimer >= 0.04) {
-          netTimer = 0;
-          const s = glassEngine.sim;
-          socket.volatile.emit('worldState', {
-            p1: { x: +s.p1.x.toFixed(2), y: +s.p1.y.toFixed(2), z: +s.p1.z.toFixed(2), onGround: s.p1.onGround },
-            p2: { x: +s.p2.x.toFixed(2), y: +s.p2.y.toFixed(2), z: +s.p2.z.toFixed(2), onGround: s.p2.onGround },
-            falls: s.falls,
-            elapsedMs: Math.round(s.elapsedMs),
-            brokenTimer: +s.brokenTimer.toFixed(2)
-          });
-        }
-      } else {
-        glassEngine.interpolateRemote(dt);
-        const gIn = glassControls.getInput();
-        const changed = gIn.jump || Math.abs(gIn.x - lastSentGlassIn.x) > 0.1 || Math.abs(gIn.z - lastSentGlassIn.z) > 0.1;
-        netTimer += dt;
-        if (changed || netTimer >= 0.05) {
-          netTimer = 0;
-          lastSentGlassIn = { x: gIn.x, z: gIn.z };
-          if (gIn.jump) socket.emit('playerInput', gIn);
-          else socket.volatile.emit('playerInput', gIn);
-        }
+      // Cả 2 máy đều tự mô phỏng nhân vật của chính mình (0ms lag!)
+      const myGIn = glassControls.getInput();
+      glassEngine.updateLocal(dt, myGIn);
+
+      netTimer += dt;
+      if (netTimer >= 0.04) {
+        netTimer = 0;
+        socket.volatile.emit('worldState', glassEngine.getMySyncPacket());
       }
+
       const hud = glassEngine.animate(camera, dt);
       hudTimer += dt;
       if (hudTimer >= 0.1) {
@@ -1077,23 +1061,33 @@ function loop(now) {
           });
         }
       } else {
+        // Client-side prediction cho Lăn Khúc Gỗ -> 0ms cảm giác khựng!
+        const curIn = controls.getInput();
+        const fric = currentLevel.friction || 6.5;
+        sim.vR += (curIn * 7.5 - sim.vR) * Math.min(1, dt * fric);
+        if (sim.ragdollTimer <= 0) {
+          const fwd = (sim.vL + sim.vR) * 0.5;
+          const trn = (sim.vL - sim.vR) * 0.25;
+          sim.yaw += trn * dt;
+          sim.x += -Math.sin(sim.yaw) * fwd * dt;
+          sim.z += -Math.cos(sim.yaw) * fwd * dt;
+          sim.roll -= fwd * dt * 1.8;
+        }
         if (targetLogSim) {
-          const k = 1 - Math.exp(-12 * dt);
+          const k = 1 - Math.exp(-10 * dt);
           sim.x += (targetLogSim.x - sim.x) * k;
           sim.y += (targetLogSim.y - sim.y) * k;
           sim.z += (targetLogSim.z - sim.z) * k;
           sim.yaw += (targetLogSim.yaw - sim.yaw) * k;
           sim.roll += (targetLogSim.roll - sim.roll) * k;
           sim.vL = targetLogSim.vL;
-          sim.vR = targetLogSim.vR;
           sim.falls = targetLogSim.falls;
           sim.elapsedMs = targetLogSim.elapsedMs;
           sim.ragdollTimer = targetLogSim.ragdollTimer;
           sim.ragdollSpin = targetLogSim.ragdollSpin;
         }
-        const curIn = controls.getInput();
         netTimer += dt;
-        if (curIn !== lastSentLogIn || netTimer >= 0.05) {
+        if (curIn !== lastSentLogIn || netTimer >= 0.04) {
           netTimer = 0;
           lastSentLogIn = curIn;
           socket.volatile.emit('playerInput', curIn);
@@ -1159,21 +1153,23 @@ socket.on('partnerInput', (val) => {
 });
 
 socket.on('worldState', (st) => {
-  if (mySlot === 0) return;
   if (activeGameType === 'glass' && glassEngine) {
-    if (st.falls > glassEngine.sim.falls) {
-      window.SoundFX.squish();
-      showBanner('CHOANG!! VỠ KÍNH RỒI 💥🪟', 'Hồi sinh tại Checkpoint...');
-    }
-    glassEngine.targetSim = st;
+    glassEngine.receivePartnerPacket(st);
     return;
   }
+  if (mySlot === 0) return;
   if (st.falls > sim.falls) {
     window.SoundFX.squish();
     showBanner('UI DỒI ÔI!! 🤣', 'Hồi sinh tại Checkpoint...');
   }
   if (!targetLogSim) Object.assign(sim, st);
   targetLogSim = st;
+});
+
+socket.on('glassBroken', ({ reason }) => {
+  if (activeGameType === 'glass' && glassEngine) {
+    glassEngine._breakGlass(reason, true);
+  }
 });
 
 socket.on('emoteReceived', ({ slot, emoji, text }) => {
