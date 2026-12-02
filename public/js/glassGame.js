@@ -15,6 +15,8 @@ export class GlassGameEngine {
     this.playerNames = playerNames || ['Người chơi 1', 'Người chơi 2'];
     this.mySlot = mySlot || 0;
     this.partnerTarget = null;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
 
     this.finishZ = -205;
     this.platforms = [
@@ -422,14 +424,30 @@ export class GlassGameEngine {
     const me = this.mySlot === 0 ? this.sim.p1 : this.sim.p2;
     const other = this.mySlot === 0 ? this.sim.p2 : this.sim.p1;
 
-    // 1. Mô phỏng chính mình (0ms input lag!)
+    // 1. Mô phỏng chính mình (0ms input lag + Coyote Time + Jump Buffer bấm là ăn 100%!)
     me.x += myInput.x * 6.5 * dt;
     me.z += myInput.z * 6.5 * dt;
-    if (myInput.jump && me.onGround) {
-      me.vy = 10.6;
+
+    if (myInput.jump) {
+      this.jumpBufferTimer = 0.18;
+    } else if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer -= dt;
+    }
+
+    if (me.onGround) {
+      this.coyoteTimer = 0.18;
+    } else if (this.coyoteTimer > 0) {
+      this.coyoteTimer -= dt;
+    }
+
+    if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
+      me.vy = 11.4;
       me.onGround = false;
+      this.coyoteTimer = 0;
+      this.jumpBufferTimer = 0;
       this.soundFX.jump();
     }
+
     me.vy -= 24 * dt;
     me.y += me.vy * dt;
 
@@ -438,10 +456,13 @@ export class GlassGameEngine {
       if (plat.p.type === 'conveyor' && me.onGround) {
         me.x += plat.p.pushX * dt;
       }
-      if (me.y <= plat.y && me.y >= plat.y - 1.5 && me.vy <= 0) {
+      // Bám dốc mượt (cho phép sai số +0.35m khi đang đi trên dốc đỏ)
+      if (me.vy <= 0 && me.y <= plat.y + 0.35 && me.y >= plat.y - 1.5) {
         me.y = plat.y;
         me.vy = 0;
         me.onGround = true;
+      } else if (me.y > plat.y + 0.35) {
+        me.onGround = false;
       }
     } else {
       me.onGround = false;
