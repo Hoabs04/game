@@ -383,8 +383,8 @@ function loadLevel3D(levelIdx) {
 }
 
 function buildScenicBackground() {
-  // 1. Vòm bầu trời chuyển sắc (Sky Dome)
-  const skyGeo = new THREE.SphereGeometry(220, 24, 16);
+  // 1. Vòm bầu trời chuyển sắc (nhẹ GPU)
+  const skyGeo = new THREE.SphereGeometry(220, 12, 8);
   const posAttr = skyGeo.attributes.position;
   const colors = [];
   const topColor = new THREE.Color(currentLevel.skyTop);
@@ -417,20 +417,20 @@ function buildScenicBackground() {
   sun.add(halo);
   worldGroup.add(sun);
 
-  // 3. Mây trắng bồng bềnh (dùng chung geometry cho nhẹ)
+  // 3. Mây trắng bồng bềnh (nhẹ GPU)
   clouds = [];
   const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222222 });
-  const puffGeo = new THREE.SphereGeometry(2.5, 7, 6);
-  for (let i = 0; i < 8; i++) {
+  const puffGeo = new THREE.SphereGeometry(2.5, 6, 5);
+  for (let i = 0; i < 5; i++) {
     const cg = new THREE.Group();
-    for (let p = 0; p < 3; p++) {
+    for (let p = 0; p < 2; p++) {
       const puff = new THREE.Mesh(puffGeo, cloudMat);
-      puff.position.set((p - 1) * 2.1, (p % 2) * 0.7, 0);
+      puff.position.set((p - 0.5) * 2.4, p * 0.5, 0);
       cg.add(puff);
     }
-    cg.position.set(-55 + (i * 29) % 110, 22 + (i % 4) * 5, 10 - i * 26);
+    cg.position.set(-50 + (i * 33) % 100, 23 + (i % 3) * 5, 10 - i * 42);
     worldGroup.add(cg);
-    clouds.push({ mesh: cg, speed: 0.8 + (i % 3) * 0.4 });
+    clouds.push({ mesh: cg, speed: 0.7 + (i % 3) * 0.3 });
   }
 
   // 4. Dãy núi tuyết hùng vĩ (InstancedMesh -> chỉ 2 Draw Calls cho cả dãy núi!)
@@ -1233,9 +1233,9 @@ function loop(now) {
             y: +sim.y.toFixed(2),
             z: +sim.z.toFixed(2),
             yaw: +sim.yaw.toFixed(3),
-            roll: +sim.roll.toFixed(2),
             vL: +sim.vL.toFixed(2),
             vR: +sim.vR.toFixed(2),
+            inL: controls.getInput(),
             falls: sim.falls,
             elapsedMs: Math.round(sim.elapsedMs),
             ragdollTimer: +sim.ragdollTimer.toFixed(2),
@@ -1243,10 +1243,14 @@ function loop(now) {
           });
         }
       } else {
-        // Client-side prediction đúng chiều vật lý + bám độ cao mặt đường -> siêu mượt 60fps!
+        // Dead-Reckoning mượt 60fps: không bị giật lùi (rubber-banding) khi mạng có ping!
         const curIn = controls.getInput();
         const fric = currentLevel.friction || 6.5;
+        const hostInL = targetLogSim ? (targetLogSim.inL || 0) : 0;
+        sim.vL += (hostInL * 7.5 - sim.vL) * Math.min(1, dt * fric);
         sim.vR += (curIn * 7.5 - sim.vR) * Math.min(1, dt * fric);
+        sim.elapsedMs += dt * 1000;
+
         if (sim.ragdollTimer <= 0) {
           const fwd = (sim.vL + sim.vR) * 0.5;
           const trn = (sim.vR - sim.vL) * 0.28;
@@ -1257,16 +1261,32 @@ function loop(now) {
           const gInfo = getGroundHeight(sim.z);
           if (gInfo) sim.y = gInfo.y + 0.55;
         }
+
         if (targetLogSim) {
-          const k = 1 - Math.exp(-6 * dt);
-          sim.x += (targetLogSim.x - sim.x) * k;
-          sim.y += (targetLogSim.y - sim.y) * k;
-          sim.z += (targetLogSim.z - sim.z) * k;
-          sim.yaw += (targetLogSim.yaw - sim.yaw) * k;
-          sim.roll += (targetLogSim.roll - sim.roll) * k;
-          sim.vL += (targetLogSim.vL - sim.vL) * k;
+          // Tự đẩy targetLogSim tiến theo vận tốc để không bị kéo giật lùi về quá khứ
+          if (targetLogSim.ragdollTimer <= 0) {
+            const tfwd = (targetLogSim.vL + targetLogSim.vR) * 0.5;
+            const ttrn = (targetLogSim.vR - targetLogSim.vL) * 0.28;
+            targetLogSim.yaw += ttrn * dt;
+            targetLogSim.x += -Math.sin(targetLogSim.yaw) * tfwd * dt;
+            targetLogSim.z += -Math.cos(targetLogSim.yaw) * tfwd * dt;
+          }
+          const errDist = Math.hypot(targetLogSim.x - sim.x, targetLogSim.z - sim.z);
+          if (errDist > 4.0) {
+            // Hồi sinh ở Checkpoint -> nhảy ngay
+            sim.x = targetLogSim.x;
+            sim.y = targetLogSim.y;
+            sim.z = targetLogSim.z;
+            sim.yaw = targetLogSim.yaw;
+          } else {
+            // Hiệu chỉnh siêu êm (không cảm thấy giật)
+            const k = 1 - Math.exp(-3.5 * dt);
+            sim.x += (targetLogSim.x - sim.x) * k;
+            sim.y += (targetLogSim.y - sim.y) * k;
+            sim.z += (targetLogSim.z - sim.z) * k;
+            sim.yaw += (targetLogSim.yaw - sim.yaw) * k;
+          }
           sim.falls = targetLogSim.falls;
-          sim.elapsedMs = targetLogSim.elapsedMs;
           sim.ragdollTimer = targetLogSim.ragdollTimer;
           sim.ragdollSpin = targetLogSim.ragdollSpin;
         }
