@@ -1,0 +1,18 @@
+{
+  "name": "doi-ban-bat-on",
+  "version": "1.0.0",
+  "description": "Game online 2 người chơi trên điện thoại thể loại phiêu lưu hài hước",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/multiplayer.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

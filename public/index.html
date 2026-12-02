@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Lăn Khúc Gỗ 3D - Log Riders VN</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- MÀN HÌNH SẢNH CHỜ -->
+  <div id="lobbyScreen" class="screen active">
+    <div class="lobby-card">
+      <div class="game-badge">HUB GAME 3D CO-OP 2 NGƯỜI • CHƠI TRÊN ĐIỆN THOẠI</div>
+      <h1 class="game-title">🎮 Đôi Bạn Tấu Hài 3D 🤣</h1>
+      <p class="game-subtitle">Chọn 1 trong 2 tựa game cực bựa để cùng đồng đội leo rank tình bạn!</p>
+
+      <div id="menuPanel">
+        <div class="input-group">
+          <label for="playerNameInput">Tên tiều phu của bạn</label>
+          <input id="playerNameInput" type="text" maxlength="14" placeholder="VD: Tiều Phu Ngáo" />
+        </div>
+
+        <button id="createRoomBtn" class="btn btn-primary">🌲 Tạo Phòng Mới</button>
+
+        <div class="divider"><span>HOẶC NHẬP MÃ PHÒNG BẠN BÈ</span></div>
+
+        <div class="join-row">
+          <input id="roomCodeInput" type="text" maxlength="4" placeholder="MÃ 4 KÝ TỰ" />
+          <button id="joinRoomBtn" class="btn btn-secondary">🚀 Vào Phòng</button>
+        </div>
+
+        <p id="lobbyError" class="error-msg hidden"></p>
+      </div>
+
+      <div id="waitingPanel" class="hidden">
+        <div class="room-code-box">
+          <span>MÃ PHÒNG:</span>
+          <strong id="displayRoomCode">----</strong>
+          <button id="copyCodeBtn" class="btn-mini">📋 Copy</button>
+        </div>
+
+        <div id="lanHint" class="lan-hint hidden"></div>
+
+        <div class="players-grid">
+          <div id="slot0Card" class="player-slot empty">
+            <div class="slot-avatar">🪓</div>
+            <div class="slot-name">Đang chờ...</div>
+            <div class="slot-tag">Bên Trái 🪵</div>
+          </div>
+          <div class="vs-badge">🪵</div>
+          <div id="slot1Card" class="player-slot empty">
+            <div class="slot-avatar">⏳</div>
+            <div class="slot-name">Chờ đồng đội...</div>
+            <div class="slot-tag">Bên Phải 🪵</div>
+          </div>
+        </div>
+
+        <div class="game-picker">
+          <div class="level-picker-title">Chọn Game muốn chơi (Chủ phòng chọn):</div>
+          <div class="game-mode-grid">
+            <button type="button" class="game-mode-btn selected" data-game="log">
+              <span class="gm-icon">🪵</span>
+              <span class="gm-name">Lăn Khúc Gỗ 3D</span>
+              <small>16 Màn • Giữ thăng bằng</small>
+            </button>
+            <button type="button" class="game-mode-btn" data-game="glass">
+              <span class="gm-icon">🪟</span>
+              <span class="gm-name">Ship Tấm Kính 3D</span>
+              <small>Vượt biển • Nhảy mạnh lên!</small>
+            </button>
+          </div>
+        </div>
+
+        <div id="logLevelPicker" class="level-picker">
+          <div class="level-picker-title">Chọn màn chơi (16 màn • Chủ phòng chọn):</div>
+          <div class="level-grid">
+            <button type="button" class="lvl-btn selected" data-lvl="0">🌲 1</button>
+            <button type="button" class="lvl-btn" data-lvl="1">🌲 2</button>
+            <button type="button" class="lvl-btn" data-lvl="2">🌲 3</button>
+            <button type="button" class="lvl-btn" data-lvl="3">🌲 4</button>
+            <button type="button" class="lvl-btn" data-lvl="4">🌅 5</button>
+            <button type="button" class="lvl-btn" data-lvl="5">🌅 6</button>
+            <button type="button" class="lvl-btn" data-lvl="6">🌅 7</button>
+            <button type="button" class="lvl-btn" data-lvl="7">🌅 8</button>
+            <button type="button" class="lvl-btn" data-lvl="8">❄️ 9</button>
+            <button type="button" class="lvl-btn" data-lvl="9">❄️ 10</button>
+            <button type="button" class="lvl-btn" data-lvl="10">❄️ 11</button>
+            <button type="button" class="lvl-btn" data-lvl="11">❄️ 12</button>
+            <button type="button" class="lvl-btn" data-lvl="12">🌋 13</button>
+            <button type="button" class="lvl-btn" data-lvl="13">🌋 14</button>
+            <button type="button" class="lvl-btn" data-lvl="14">🌋 15</button>
+            <button type="button" class="lvl-btn" data-lvl="15">🌋 16</button>
+          </div>
+        </div>
+
+        <button id="startGameBtn" class="btn btn-start" disabled>⏳ Chờ đủ 2 tiều phu...</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÀN HÌNH GAME 3D -->
+  <div id="gameScreen" class="screen">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- HUD phía trên -->
+    <div class="hud-top">
+      <div class="wood-plaque progress-plaque">
+        <div class="progress-label">
+          <span id="levelNameLabel">🌲 Màn 1/4</span>
+          <span id="progressPct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+          <span class="cp-mark" style="left: 25%">🚩</span>
+          <span class="cp-mark" style="left: 52%">🚩</span>
+          <span class="cp-mark" style="left: 78%">🚩</span>
+          <span class="cp-mark" style="left: 98%">🏁</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div id="timerPlaque" class="wood-plaque timer-plaque">00:00:00</div>
+        <div id="fallPlaque" class="wood-plaque fall-plaque">💀 0</div>
+        <button id="emoteToggleBtn" class="hud-btn">💬</button>
+        <button id="soundToggleBtn" class="hud-btn">🔊</button>
+        <button id="restartBtn" class="hud-btn">🔄</button>
+      </div>
+    </div>
+
+    <!-- Thông báo giữa màn hình (Checkpoint / Té ngã / Hô hào) -->
+    <div id="centerBanner" class="center-banner hidden">
+      <div id="bannerTitle" class="banner-title">UI DỒI ÔI!!</div>
+      <div id="bannerSub" class="banner-sub">Hồi sinh tại Checkpoint...</div>
+    </div>
+
+    <!-- Bong bóng Emote nổi -->
+    <div id="floatingEmotes" class="floating-emotes"></div>
+
+    <!-- Bảng Emote nhanh -->
+    <div id="emoteDrawer" class="emote-drawer hidden">
+      <button class="emote-chip" data-emoji="😱" data-text="Từ từ!!">😱 Từ từ!!</button>
+      <button class="emote-chip" data-emoji="🐢" data-text="Chậm lại!!">🐢 Chậm lại!!</button>
+      <button class="emote-chip" data-emoji="🏃" data-text="Chạy lẹ!!">🏃 Chạy lẹ!!</button>
+      <button class="emote-chip" data-emoji="🤣" data-text="Ui dồi ôi!!">🤣 Ui dồi ôi!!</button>
+      <button class="emote-chip" data-emoji="⬅️" data-text="Lùi lại!!">⬅️ Lùi lại!!</button>
+      <button class="emote-chip" data-emoji="💀" data-text="Toang rồi!!">💀 Toang rồi!!</button>
+    </div>
+
+    <!-- Điều khiển 2 ngón cái cho Game Lăn Khúc Gỗ -->
+    <div id="logControls" class="touch-controls">
+      <button id="backBtn" class="pedal-btn pedal-back">
+        <span class="pedal-icon">⬇️</span>
+        <span class="pedal-text">LÙI LẠI</span>
+        <small id="backSideHint">Giữ để lùi</small>
+      </button>
+
+      <div class="role-badge" id="roleBadge">Bạn đứng bên TRÁI 🪵</div>
+
+      <button id="forwardBtn" class="pedal-btn pedal-forward">
+        <span class="pedal-icon">⬆️</span>
+        <span class="pedal-text">TIẾN LÊN</span>
+        <small id="fwdSideHint">Giữ để lăn tới</small>
+      </button>
+    </div>
+
+    <!-- Điều khiển Joystick + Nhảy cho Game Ship Tấm Kính -->
+    <div id="glassControls" class="touch-controls hidden">
+      <div id="glassJoyZone" class="joystick-zone">
+        <div id="glassJoyBase" class="joystick-base">
+          <div id="glassJoyKnob" class="joystick-knob"></div>
+        </div>
+      </div>
+
+      <div class="role-badge" id="glassRoleBadge">Mũ Xanh 👷‍♂️</div>
+
+      <button id="glassJumpBtn" class="pedal-btn pedal-jump">
+        <span class="pedal-icon">🦘</span>
+        <span class="pedal-text">NHẢY!</span>
+        <small>Nhảy mạnh lên</small>
+      </button>
+    </div>
+
+    <!-- Gợi ý xoay ngang điện thoại -->
+    <div id="rotateOverlay" class="rotate-overlay">
+      <div class="rotate-box">
+        <div class="rotate-icon">📱🔄</div>
+        <h2>Xoay ngang điện thoại nha đại ka!</h2>
+        <p>Góc nhìn 3D rừng thông và nút Tiến/Lùi hai bên sẽ cực kỳ dễ bấm khi xoay ngang.</p>
+        <button id="dismissRotateBtn" class="btn btn-secondary">Vẫn chơi màn hình hiện tại</button>
+      </div>
+    </div>
+
+    <!-- Modal Chiến Thắng / Mất kết nối -->
+    <div id="gameModal" class="game-modal hidden">
+      <div class="modal-card">
+        <div id="modalEmoji" class="modal-emoji">🏆</div>
+        <h2 id="modalTitle">VỀ ĐÍCH RỒI!!</h2>
+        <p id="modalDesc">Hai anh tiều phu đã chinh phục đỉnh núi!</p>
+        <button id="modalActionBtn" class="btn btn-primary">🔄 Chơi Lại</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/controls.js"></script>
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>

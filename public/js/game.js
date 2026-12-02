@@ -1,0 +1,1107 @@
+import * as THREE from '/vendor/three/three.module.js';
+import { LEVELS_3D } from './levels3d.js';
+import { GlassGameEngine } from './glassGame.js';
+
+const socket = io();
+const controls = new window.LogControls();
+const glassControls = new window.GlassControls();
+
+// ============ DOM ELEMENTS ============
+const lobbyScreen = document.getElementById('lobbyScreen');
+const gameScreen = document.getElementById('gameScreen');
+const menuPanel = document.getElementById('menuPanel');
+const waitingPanel = document.getElementById('waitingPanel');
+
+const playerNameInput = document.getElementById('playerNameInput');
+const roomCodeInput = document.getElementById('roomCodeInput');
+const createRoomBtn = document.getElementById('createRoomBtn');
+const joinRoomBtn = document.getElementById('joinRoomBtn');
+const lobbyError = document.getElementById('lobbyError');
+
+const displayRoomCode = document.getElementById('displayRoomCode');
+const copyCodeBtn = document.getElementById('copyCodeBtn');
+const lanHint = document.getElementById('lanHint');
+const startGameBtn = document.getElementById('startGameBtn');
+
+const progressFill = document.getElementById('progressFill');
+const progressPct = document.getElementById('progressPct');
+const levelNameLabel = document.getElementById('levelNameLabel');
+const timerPlaque = document.getElementById('timerPlaque');
+const fallPlaque = document.getElementById('fallPlaque');
+const roleBadge = document.getElementById('roleBadge');
+const glassRoleBadge = document.getElementById('glassRoleBadge');
+const logControlsEl = document.getElementById('logControls');
+const glassControlsEl = document.getElementById('glassControls');
+const logLevelPicker = document.getElementById('logLevelPicker');
+
+const centerBanner = document.getElementById('centerBanner');
+const bannerTitle = document.getElementById('bannerTitle');
+const bannerSub = document.getElementById('bannerSub');
+const floatingEmotes = document.getElementById('floatingEmotes');
+
+const emoteToggleBtn = document.getElementById('emoteToggleBtn');
+const emoteDrawer = document.getElementById('emoteDrawer');
+const soundToggleBtn = document.getElementById('soundToggleBtn');
+const restartBtn = document.getElementById('restartBtn');
+const dismissRotateBtn = document.getElementById('dismissRotateBtn');
+const rotateOverlay = document.getElementById('rotateOverlay');
+
+const gameModal = document.getElementById('gameModal');
+const modalEmoji = document.getElementById('modalEmoji');
+const modalTitle = document.getElementById('modalTitle');
+const modalDesc = document.getElementById('modalDesc');
+const modalActionBtn = document.getElementById('modalActionBtn');
+
+const canvas = document.getElementById('gameCanvas');
+
+// ============ MULTIPLAYER STATE ============
+let mySlot = 0;
+let roomData = null;
+let partnerInput = 0;
+let partnerGlassInput = { x: 0, z: 0, jump: false };
+let activeGameType = 'log';
+let glassEngine = null;
+let gameActive = false;
+let threeInitialized = false;
+
+// ============ LOBBY LOGIC ============
+function showLobbyError(msg) {
+  lobbyError.textContent = msg;
+  lobbyError.classList.remove('hidden');
+}
+
+fetch('/api/info')
+  .then((r) => r.json())
+  .then((info) => {
+    if (info.lanUrls && info.lanUrls.length > 0) {
+      lanHint.textContent = `📱 Link mở trên điện thoại cùng Wi-Fi: ${info.lanUrls[0]}`;
+      lanHint.classList.remove('hidden');
+    }
+  })
+  .catch(() => {});
+
+createRoomBtn.addEventListener('click', () => {
+  lobbyError.classList.add('hidden');
+  socket.emit('createRoom', { name: playerNameInput.value }, (res) => {
+    if (res && res.ok) {
+      mySlot = res.slot;
+      enterWaitingRoom(res.room);
+    } else {
+      showLobbyError((res && res.error) || 'Không tạo được phòng!');
+    }
+  });
+});
+
+joinRoomBtn.addEventListener('click', () => {
+  lobbyError.classList.add('hidden');
+  const code = roomCodeInput.value.trim().toUpperCase();
+  if (code.length !== 4) {
+    showLobbyError('Mã phòng phải gồm 4 ký tự nha đại ka!');
+    return;
+  }
+  socket.emit('joinRoom', { code, name: playerNameInput.value }, (res) => {
+    if (res && res.ok) {
+      mySlot = res.slot;
+      enterWaitingRoom(res.room);
+    } else {
+      showLobbyError((res && res.error) || 'Không vào được phòng!');
+    }
+  });
+});
+
+copyCodeBtn.addEventListener('click', () => {
+  if (!roomData) return;
+  navigator.clipboard?.writeText(roomData.code).catch(() => {});
+  copyCodeBtn.textContent = '✅ Đã copy!';
+  setTimeout(() => { copyCodeBtn.textContent = '📋 Copy'; }, 1500);
+});
+
+startGameBtn.addEventListener('click', () => {
+  socket.emit('startGame');
+});
+
+document.querySelectorAll('.game-mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (mySlot !== 0) return;
+    socket.emit('selectGame', btn.dataset.game);
+  });
+});
+
+document.querySelectorAll('.lvl-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (mySlot !== 0) return;
+    socket.emit('selectLevel', Number(btn.dataset.lvl));
+  });
+});
+
+function enterWaitingRoom(room) {
+  menuPanel.classList.add('hidden');
+  waitingPanel.classList.remove('hidden');
+  updateWaitingRoom(room);
+}
+
+function updateWaitingRoom(room) {
+  roomData = room;
+  displayRoomCode.textContent = room.code;
+
+  for (let i = 0; i < 2; i++) {
+    const card = document.getElementById(`slot${i}Card`);
+    const p = room.players[i];
+    if (p) {
+      card.classList.remove('empty');
+      card.classList.add('ready');
+      card.querySelector('.slot-avatar').textContent = '🪓';
+      card.querySelector('.slot-name').textContent = p.name + (i === mySlot ? ' (Bạn)' : '');
+      card.querySelector('.slot-tag').textContent = i === 0 ? 'Bên Trái 🪵' : 'Bên Phải 🪵';
+    } else {
+      card.classList.add('empty');
+      card.classList.remove('ready');
+      card.querySelector('.slot-avatar').textContent = '⏳';
+      card.querySelector('.slot-name').textContent = 'Chờ đồng đội...';
+      card.querySelector('.slot-tag').textContent = 'Nhập mã ' + room.code;
+    }
+  }
+
+  if (room.players.length < 2) {
+    startGameBtn.disabled = true;
+    startGameBtn.textContent = '⏳ Chờ đủ 2 tiều phu...';
+  } else if (mySlot === 0) {
+    startGameBtn.disabled = false;
+    startGameBtn.textContent = '🚀 BẮT ĐẦU LĂN KHÚC GỖ!';
+  } else {
+    startGameBtn.disabled = true;
+    startGameBtn.textContent = '⏳ Chờ chủ phòng bấm Bắt đầu...';
+  }
+
+  const gType = room.gameType || 'log';
+  document.querySelectorAll('.game-mode-btn').forEach((btn) => {
+    btn.classList.toggle('selected', btn.dataset.game === gType);
+  });
+  if (logLevelPicker) {
+    logLevelPicker.classList.toggle('hidden', gType !== 'log');
+  }
+
+  const selIdx = room.levelIndex || 0;
+  document.querySelectorAll('.game-mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (mySlot !== 0) return;
+    socket.emit('selectGame', btn.dataset.game);
+  });
+});
+
+document.querySelectorAll('.lvl-btn').forEach((btn) => {
+    btn.classList.toggle('selected', Number(btn.dataset.lvl) === selIdx);
+  });
+}
+
+// ============ HUD EVENTS ============
+emoteToggleBtn.addEventListener('click', () => {
+  emoteDrawer.classList.toggle('hidden');
+});
+
+document.querySelectorAll('.emote-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    socket.emit('sendEmote', { emoji: chip.dataset.emoji, text: chip.dataset.text });
+    emoteDrawer.classList.add('hidden');
+  });
+});
+
+soundToggleBtn.addEventListener('click', () => {
+  window.SoundFX.enabled = !window.SoundFX.enabled;
+  soundToggleBtn.textContent = window.SoundFX.enabled ? '🔊' : '🔇';
+});
+
+restartBtn.addEventListener('click', () => {
+  socket.emit('restartCourse');
+});
+
+dismissRotateBtn.addEventListener('click', () => {
+  rotateOverlay.classList.add('dismissed');
+});
+
+// ============ LEVEL STATE ============
+let currentLevel = LEVELS_3D[0];
+let worldGroup = null;
+
+function getGroundHeight(z) {
+  for (const seg of currentLevel.segments) {
+    if (z <= seg.zStart && z >= seg.zEnd) {
+      const t = (seg.zStart - z) / (seg.zStart - seg.zEnd);
+      return {
+        seg,
+        y: seg.yStart + (seg.yEnd - seg.yStart) * t
+      };
+    }
+  }
+  return null;
+}
+
+// ============ THREE.JS SCENE ============
+let scene, camera, renderer;
+let logGroup, logCylinder;
+let jackLeft, jackRight;
+let swingerPivots = [];
+let clouds = [];
+let skyDome = null;
+
+const sim = {
+  x: 0, y: 0.55, z: 0,
+  vy: 0,
+  yaw: 0,
+  roll: 0,
+  vL: 0, vR: 0,
+  checkpointIdx: 0,
+  falls: 0,
+  elapsedMs: 0,
+  ragdollTimer: 0,
+  ragdollSpin: 0,
+  finished: false,
+  bannerTimer: 0
+};
+
+function initThree() {
+  if (threeInitialized) return;
+  threeInitialized = true;
+
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x7ec8f8);
+  scene.fog = new THREE.Fog(0xb6e3ff, 48, 175);
+
+  camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 320);
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  const hemi = new THREE.HemisphereLight(0xfff8e7, 0x2d5a27, 1.05);
+  scene.add(hemi);
+
+  const dir = new THREE.DirectionalLight(0xfff0cc, 1.0);
+  dir.position.set(24, 42, 18);
+  scene.add(dir);
+
+  worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
+  buildLogAndLumberjacks();
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+}
+
+function loadLevel3D(levelIdx) {
+  currentLevel = LEVELS_3D[levelIdx] || LEVELS_3D[0];
+  levelNameLabel.textContent = currentLevel.name;
+
+  // Xóa cảnh cũ
+  while (worldGroup.children.length > 0) {
+    worldGroup.remove(worldGroup.children[0]);
+  }
+  scene.background = new THREE.Color(currentLevel.skyMid);
+  scene.fog = new THREE.Fog(currentLevel.fogColor, 48, 175);
+
+  buildScenicBackground();
+  buildCourse3D();
+  resetSim();
+}
+
+function buildScenicBackground() {
+  // 1. Vòm bầu trời chuyển sắc (Sky Dome)
+  const skyGeo = new THREE.SphereGeometry(220, 24, 16);
+  const posAttr = skyGeo.attributes.position;
+  const colors = [];
+  const topColor = new THREE.Color(currentLevel.skyTop);
+  const midColor = new THREE.Color(currentLevel.skyMid);
+  const horizonColor = new THREE.Color(currentLevel.skyHorizon);
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const y = posAttr.getY(i);
+    const h = Math.max(0, Math.min(1, (y + 30) / 180));
+    const c = h < 0.35
+      ? horizonColor.clone().lerp(midColor, h / 0.35)
+      : midColor.clone().lerp(topColor, (h - 0.35) / 0.65);
+    colors.push(c.r, c.g, c.b);
+  }
+  skyGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false });
+  skyDome = new THREE.Mesh(skyGeo, skyMat);
+  worldGroup.add(skyDome);
+
+  // 2. Mặt trời rực rỡ + quầng sáng
+  const sun = new THREE.Mesh(
+    new THREE.SphereGeometry(9, 16, 16),
+    new THREE.MeshBasicMaterial({ color: currentLevel.sunColor, fog: false })
+  );
+  sun.position.set(36, 52, -165);
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(14, 16, 16),
+    new THREE.MeshBasicMaterial({ color: currentLevel.sunColor, transparent: true, opacity: 0.25, fog: false })
+  );
+  sun.add(halo);
+  worldGroup.add(sun);
+
+  // 3. Mây trắng bồng bềnh trôi chậm
+  clouds = [];
+  const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222222 });
+  for (let i = 0; i < 14; i++) {
+    const cg = new THREE.Group();
+    const puffs = 3 + (i % 3);
+    for (let p = 0; p < puffs; p++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(2.2 + (p % 2) * 0.8, 10, 10), cloudMat);
+      puff.position.set((p - 1) * 2.1, (p % 2) * 0.7, (p % 2) * 0.6);
+      cg.add(puff);
+    }
+    cg.position.set(-55 + (i * 23) % 110, 22 + (i % 4) * 5, 10 - i * 17);
+    worldGroup.add(cg);
+    clouds.push({ mesh: cg, speed: 0.8 + (i % 3) * 0.4 });
+  }
+
+  // 4. Dãy núi tuyết hùng vĩ hai bên và phía xa
+  const mountainMat = new THREE.MeshLambertMaterial({ color: 0x5b6b8c });
+  const snowMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+  const addMountain = (x, y, z, r, h) => {
+    const mGroup = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mountainMat);
+    base.position.y = h / 2;
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.38, h * 0.38, 7), snowMat);
+    cap.position.y = h * 0.82;
+    mGroup.add(base, cap);
+    mGroup.position.set(x, y, z);
+    worldGroup.add(mGroup);
+  };
+
+  for (let z = 10; z >= -230; z -= 34) {
+    addMountain(-38 - (Math.abs(z) % 14), -12, z, 22, 42 + (Math.abs(z) % 12));
+    addMountain(38 + (Math.abs(z) % 16), -12, z - 12, 24, 46 + (Math.abs(z) % 10));
+  }
+  addMountain(-24, -8, -245, 34, 68);
+  addMountain(26, -8, -248, 36, 72);
+  addMountain(0, -8, -260, 42, 82);
+
+  // 5. Dòng sông / dung nham dưới thung lũng
+  const river = new THREE.Mesh(
+    new THREE.PlaneGeometry(180, 320),
+    new THREE.MeshLambertMaterial({ color: currentLevel.riverColor, emissive: currentLevel.riverEmissive })
+  );
+  river.rotation.x = -Math.PI / 2;
+  river.position.set(0, -13.5, -110);
+  worldGroup.add(river);
+
+  // 6. Khinh khí cầu sắc màu bay xa trên bầu trời
+  const balloonColors = [0xff595e, 0xffca3a, 0x8ac926];
+  for (let b = 0; b < 3; b++) {
+    const bg = new THREE.Group();
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(2.6, 12, 12),
+      new THREE.MeshLambertMaterial({ color: balloonColors[b] })
+    );
+    bulb.scale.set(1, 1.25, 1);
+    const basket = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 0.9, 1.1),
+      new THREE.MeshLambertMaterial({ color: 0x92400e })
+    );
+    basket.position.y = -3.8;
+    bg.add(bulb, basket);
+    bg.position.set((b - 1) * 28, 20 + b * 4, -55 - b * 55);
+    worldGroup.add(bg);
+  }
+}
+
+function buildCourse3D() {
+  const grassMat = new THREE.MeshLambertMaterial({ color: currentLevel.groundColor });
+  const dirtMat = new THREE.MeshLambertMaterial({ color: currentLevel.dirtColor });
+  const woodMat = new THREE.MeshLambertMaterial({ color: currentLevel.railColor });
+  const rockMat = new THREE.MeshLambertMaterial({ color: 0x7a8086 });
+  const pineMat = new THREE.MeshLambertMaterial({ color: currentLevel.treeColor });
+  const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
+  const spikeMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+
+  for (const seg of currentLevel.segments) {
+    const len = seg.zStart - seg.zEnd;
+    const midZ = (seg.zStart + seg.zEnd) / 2;
+    const midY = (seg.yStart + seg.yEnd) / 2;
+    const dy = seg.yEnd - seg.yStart;
+    const pitch = Math.atan2(dy, len);
+    const slopeLen = Math.hypot(len, dy);
+
+    if (seg.type === 'wide') {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(seg.halfWidth * 2, 2.0, slopeLen),
+        grassMat
+      );
+      box.position.set(0, midY - 1.0, midZ);
+      box.rotation.x = pitch;
+      worldGroup.add(box);
+
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(seg.halfWidth * 2 + 0.6, 12, slopeLen),
+        dirtMat
+      );
+      base.position.set(0, midY - 8.0, midZ);
+      base.rotation.x = pitch;
+      worldGroup.add(base);
+
+      // Cây thông + hoa dại hai bên đường
+      const flowerColors = [0xff595e, 0xffca3a, 0xff85a1, 0xffffff];
+      for (let z = seg.zStart - 4; z > seg.zEnd + 2; z -= 9) {
+        const gInfo = getGroundHeight(z);
+        const py = gInfo ? gInfo.y : midY;
+        for (const side of [-1, 1]) {
+          const tx = side * (seg.halfWidth + 2.2 + ((Math.abs(z) * 7) % 3));
+          const tree = new THREE.Group();
+          const scale = 0.85 + ((Math.abs(z) % 5) * 0.12);
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 2.2, 6), trunkMat);
+          trunk.position.y = 1.1;
+          const cone1 = new THREE.Mesh(new THREE.ConeGeometry(1.7, 3.2, 7), pineMat);
+          cone1.position.y = 3.2;
+          const cone2 = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.6, 7), pineMat);
+          cone2.position.y = 4.9;
+          tree.add(trunk, cone1, cone2);
+          tree.scale.setScalar(scale);
+          tree.position.set(tx, py, z);
+          worldGroup.add(tree);
+
+          const fx = side * (seg.halfWidth - 0.65);
+          const flower = new THREE.Mesh(
+            new THREE.SphereGeometry(0.18, 6, 6),
+            new THREE.MeshLambertMaterial({ color: flowerColors[Math.abs(Math.round(z)) % flowerColors.length] })
+          );
+          flower.position.set(fx, py + 0.14, z + 1.5);
+          worldGroup.add(flower);
+        }
+      }
+    } else {
+      // Cặp thanh gỗ / băng hẹp bắc qua khe vực
+      for (const railX of [-1.25, 1.25]) {
+        const rail = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.34, 0.34, slopeLen, 10),
+          woodMat
+        );
+        rail.position.set(railX, midY - 0.3, midZ);
+        rail.rotation.x = Math.PI / 2 + pitch;
+        worldGroup.add(rail);
+      }
+
+      for (let i = 0; i < 4; i++) {
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.8, 0), rockMat);
+        rock.position.set((i % 2 === 0 ? -3.5 : 3.5), midY - 6.5, midZ - 10 + i * 7);
+        worldGroup.add(rock);
+      }
+    }
+
+    if (seg.checkpoint) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 3.2, 6), woodMat);
+      pole.position.set(-seg.halfWidth + 0.6, seg.yStart + 1.6, seg.zStart - 3);
+      const flag = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 0.8, 0.1),
+        new THREE.MeshLambertMaterial({ color: 0xfacc15 })
+      );
+      flag.position.set(-seg.halfWidth + 1.3, seg.yStart + 2.8, seg.zStart - 3);
+      worldGroup.add(pole, flag);
+    }
+  }
+
+  // Bẫy khúc gỗ gai đung đưa
+  swingerPivots = [];
+  for (const sw of currentLevel.swingers) {
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 7.5, 6), trunkMat);
+    postL.position.set(-5.2, sw.pivotY - 3.6, sw.z);
+    const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 7.5, 6), trunkMat);
+    postR.position.set(5.2, sw.pivotY - 3.6, sw.z);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 11, 6), trunkMat);
+    beam.rotation.z = Math.PI / 2;
+    beam.position.set(0, sw.pivotY, sw.z);
+    worldGroup.add(postL, postR, beam);
+
+    const pivot = new THREE.Group();
+    pivot.position.set(0, sw.pivotY, sw.z);
+
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, sw.length, 6), woodMat);
+    rope.position.y = -sw.length / 2;
+    pivot.add(rope);
+
+    const spikedLog = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.8, 10), trunkMat);
+    spikedLog.rotation.x = Math.PI / 2;
+    spikedLog.position.y = -sw.length;
+    pivot.add(spikedLog);
+
+    for (let s = 0; s < 6; s++) {
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.6, 5), spikeMat);
+      const angle = (s / 6) * Math.PI * 2;
+      spike.position.set(Math.cos(angle) * 0.75, -sw.length + Math.sin(angle) * 0.75, (s % 2 === 0 ? 0.6 : -0.6));
+      spike.rotation.z = angle - Math.PI / 2;
+      pivot.add(spike);
+    }
+
+    worldGroup.add(pivot);
+    swingerPivots.push({ pivot, sw });
+  }
+
+  // Cổng Về Đích
+  const finishInfo = getGroundHeight(currentLevel.finishZ);
+  const fy = finishInfo ? finishInfo.y : 8;
+  const archL = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 5, 8), woodMat);
+  archL.position.set(-3.5, fy + 2.5, currentLevel.finishZ);
+  const archR = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 5, 8), woodMat);
+  archR.position.set(3.5, fy + 2.5, currentLevel.finishZ);
+  const banner = new THREE.Mesh(
+    new THREE.BoxGeometry(7.6, 1.3, 0.3),
+    new THREE.MeshLambertMaterial({ color: 0xef4444 })
+  );
+  banner.position.set(0, fy + 4.6, currentLevel.finishZ);
+  worldGroup.add(archL, archR, banner);
+}
+
+function createLumberjack(hatColor, earType = 'bear') {
+  const group = new THREE.Group();
+  const skinMat = new THREE.MeshLambertMaterial({ color: 0xffe0c2 });
+  const shirtMat = new THREE.MeshLambertMaterial({ color: earType === 'bear' ? 0xff6b6b : 0xff9f43 });
+  const overallMat = new THREE.MeshLambertMaterial({ color: 0x3b82f6 });
+  const bootMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+  const hatMat = new THREE.MeshLambertMaterial({ color: hatColor });
+  const whiteMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const eyeMat = new THREE.MeshLambertMaterial({ color: 0x1e1e1e });
+  const blushMat = new THREE.MeshLambertMaterial({ color: 0xff8fa3 });
+
+  // Chân mũm mĩm + ủng vàng bo tròn
+  const legL = new THREE.Group();
+  legL.position.set(-0.15, 0.34, 0);
+  const legMeshL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.28, 10), overallMat);
+  legMeshL.position.y = -0.06;
+  const bootL = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), bootMat);
+  bootL.scale.set(1, 0.78, 1.3);
+  bootL.position.set(0, -0.22, -0.04);
+  legL.add(legMeshL, bootL);
+
+  const legR = new THREE.Group();
+  legR.position.set(0.15, 0.34, 0);
+  const legMeshR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.28, 10), overallMat);
+  legMeshR.position.y = -0.06;
+  const bootR = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), bootMat);
+  bootR.scale.set(1, 0.78, 1.3);
+  bootR.position.set(0, -0.22, -0.04);
+  legR.add(legMeshR, bootR);
+
+  // Thân hình chibi tròn mập dễ thương
+  const torso = new THREE.Group();
+  torso.position.y = 0.68;
+  const bodyMesh = new THREE.Mesh(new THREE.SphereGeometry(0.35, 14, 12), shirtMat);
+  bodyMesh.scale.set(1.05, 1.0, 0.92);
+  const overalls = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.35, 0.28, 12), overallMat);
+  overalls.position.y = -0.14;
+  // Ba lô gỗ mini phía sau lưng (nhìn từ camera siêu cute)
+  const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.18), hatMat);
+  backpack.position.set(0, 0.04, 0.32);
+  torso.add(bodyMesh, overalls, backpack);
+
+  // Tay ngắn vẫy vẫy giữ thăng bằng
+  const armL = new THREE.Group();
+  armL.position.set(-0.36, 0.74, 0);
+  const armMeshL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.32, 10), shirtMat);
+  armMeshL.position.y = -0.12;
+  const handL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), skinMat);
+  handL.position.y = -0.28;
+  armL.add(armMeshL, handL);
+  armL.rotation.z = 0.65;
+
+  const armR = new THREE.Group();
+  armR.position.set(0.36, 0.74, 0);
+  const armMeshR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.32, 10), shirtMat);
+  armMeshR.position.y = -0.12;
+  const handR = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), skinMat);
+  handR.position.y = -0.28;
+  armR.add(armMeshR, handR);
+  armR.rotation.z = -0.65;
+
+  // Đầu chibi to tròn tỉ lệ 1:1
+  const head = new THREE.Group();
+  head.position.y = 1.32;
+  const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 14), skinMat);
+  head.add(headSphere);
+
+  // Mắt to long lanh + má hồng (phía trước -Z)
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), eyeMat);
+    eye.position.set(side * 0.15, 0.02, -0.37);
+    const sparkle = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), whiteMat);
+    sparkle.position.set(side * 0.16, 0.045, -0.42);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), blushMat);
+    cheek.scale.set(1.2, 0.7, 0.4);
+    cheek.position.set(side * 0.24, -0.09, -0.34);
+    head.add(eye, sparkle, cheek);
+  }
+
+  // Mũ len tai thú chibi
+  const beanie = new THREE.Mesh(
+    new THREE.SphereGeometry(0.44, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    hatMat
+  );
+  beanie.position.y = 0.03;
+  const beanieRim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.06, 8, 20), whiteMat);
+  beanieRim.rotation.x = Math.PI / 2;
+  beanieRim.position.y = 0.05;
+  head.add(beanie, beanieRim);
+
+  if (earType === 'bear') {
+    // Tai gấu tròn + cục bông trắng
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), hatMat);
+      ear.position.set(side * 0.3, 0.36, 0);
+      head.add(ear);
+    }
+    const pom = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), whiteMat);
+    pom.position.y = 0.48;
+    head.add(pom);
+  } else {
+    // Tai thỏ dài cute
+    for (const side of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), hatMat);
+      ear.scale.set(0.85, 2.2, 0.7);
+      ear.position.set(side * 0.2, 0.52, 0);
+      ear.rotation.z = -side * 0.18;
+      head.add(ear);
+    }
+  }
+
+  group.add(legL, legR, torso, armL, armR, head);
+  group.userData = { legL, legR, torso, head, armL, armR };
+  return group;
+}
+
+function buildLogAndLumberjacks() {
+  logGroup = new THREE.Group();
+
+  const barkMat = new THREE.MeshLambertMaterial({ color: 0x7a4b23 });
+  const ringMat = new THREE.MeshLambertMaterial({ color: 0xe6c38c });
+  const logGeo = new THREE.CylinderGeometry(0.55, 0.55, 3.8, 14);
+  logGeo.rotateZ(Math.PI / 2);
+
+  logCylinder = new THREE.Mesh(logGeo, [barkMat, ringMat, ringMat]);
+  // Vạch đánh dấu vòng quay khúc gỗ
+  const notch = new THREE.Mesh(
+    new THREE.BoxGeometry(3.84, 0.16, 0.18),
+    new THREE.MeshLambertMaterial({ color: 0x4d2c12 })
+  );
+  notch.position.set(0, 0.52, 0);
+  logCylinder.add(notch);
+  logGroup.add(logCylinder);
+
+  jackLeft = createLumberjack(0x22c55e, 'bear');
+  jackLeft.position.set(-1.1, 0.52, 0);
+  jackRight = createLumberjack(0x38bdf8, 'bunny');
+  jackRight.position.set(1.1, 0.52, 0);
+
+  logGroup.add(jackLeft, jackRight);
+  scene.add(logGroup);
+}
+
+// ============ SIMULATION & SYNC ============
+function resetSim() {
+  sim.x = 0;
+  sim.y = 0.55;
+  sim.z = 0;
+  sim.vy = 0;
+  sim.yaw = 0;
+  sim.roll = 0;
+  sim.vL = 0;
+  sim.vR = 0;
+  sim.checkpointIdx = 0;
+  sim.falls = 0;
+  sim.elapsedMs = 0;
+  sim.ragdollTimer = 0;
+  sim.ragdollSpin = 0;
+  sim.finished = false;
+  fallPlaque.textContent = '💀 0';
+}
+
+function triggerFall(reason) {
+  if (sim.ragdollTimer > 0 || sim.finished) return;
+  sim.ragdollTimer = 1.4;
+  sim.vy = 6.5;
+  sim.falls += 1;
+  window.SoundFX.squish();
+  showBanner('UI DỒI ÔI!! 🤣', reason || 'Hồi sinh tại Checkpoint...');
+}
+
+function showBanner(title, sub) {
+  bannerTitle.textContent = title;
+  bannerSub.textContent = sub;
+  centerBanner.classList.remove('hidden');
+  sim.bannerTimer = 1.6;
+}
+
+function formatTimer(ms) {
+  const totalSec = Math.floor(ms / 1000);
+  const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const s = String(totalSec % 60).padStart(2, '0');
+  const cs = String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+  return `${m}:${s}:${cs}`;
+}
+
+function updateHostPhysics(dt) {
+  const myIn = controls.getInput();
+  const inL = myIn;
+  const inR = partnerInput;
+
+  if (!sim.finished) {
+    sim.elapsedMs += dt * 1000;
+  }
+
+  if (sim.ragdollTimer > 0) {
+    sim.ragdollTimer -= dt;
+    sim.vy -= 18 * dt;
+    sim.y += sim.vy * dt;
+    sim.ragdollSpin += 10 * dt;
+
+    if (sim.ragdollTimer <= 0) {
+      const cp = currentLevel.checkpoints[sim.checkpointIdx] || currentLevel.checkpoints[0];
+      sim.x = 0;
+      sim.z = cp.z;
+      sim.y = cp.y + 0.55;
+      sim.vy = 0;
+      sim.yaw = 0;
+      sim.vL = 0;
+      sim.vR = 0;
+      sim.ragdollSpin = 0;
+    }
+    return;
+  }
+
+  // Quán tính lăn khúc gỗ 2 bên (Màn băng trơn có friction thấp!)
+  const targetL = inL * 7.5;
+  const targetR = inR * 7.5;
+  const fric = currentLevel.friction || 6.5;
+  sim.vL += (targetL - sim.vL) * Math.min(1, dt * fric);
+  sim.vR += (targetR - sim.vR) * Math.min(1, dt * fric);
+
+  const forwardSpeed = (sim.vL + sim.vR) * 0.5;
+  const turnSpeed = (sim.vL - sim.vR) * 0.25;
+
+  sim.yaw += turnSpeed * dt;
+  sim.x += -Math.sin(sim.yaw) * forwardSpeed * dt;
+  sim.z += -Math.cos(sim.yaw) * forwardSpeed * dt;
+  sim.roll -= forwardSpeed * dt * 1.8;
+
+  // Kiểm tra mặt đường / cầu gỗ hẹp
+  const gInfo = getGroundHeight(sim.z);
+  let supported = false;
+  if (gInfo) {
+    if (gInfo.seg.type === 'wide') {
+      supported = Math.abs(sim.x) <= gInfo.seg.halfWidth - 0.35;
+    } else {
+      supported = Math.abs(sim.x) <= gInfo.seg.halfWidth && Math.abs(sim.yaw) < 0.72;
+    }
+  }
+
+  if (supported && sim.y <= gInfo.y + 0.9) {
+    sim.y = gInfo.y + 0.55;
+    sim.vy = 0;
+  } else {
+    sim.vy -= 22 * dt;
+    sim.y += sim.vy * dt;
+    if (!supported && sim.y < (gInfo ? gInfo.y - 2.0 : -4)) {
+      triggerFall('Rớt cầu rồi hai ông ơi!!');
+    }
+  }
+
+  // Kiểm tra Checkpoint động theo màn
+  for (let i = 1; i < currentLevel.checkpoints.length; i++) {
+    if (sim.z <= currentLevel.checkpoints[i].z && sim.checkpointIdx < i) {
+      sim.checkpointIdx = i;
+      window.SoundFX.collect();
+      showBanner(`🚩 CHECKPOINT ${i}!`, 'Tiếp tục lăn thôi hai bạn ơi!');
+    }
+  }
+
+  // Va chạm bẫy khúc gỗ gai đung đưa
+  const tSec = sim.elapsedMs / 1000;
+  for (const sw of currentLevel.swingers) {
+    const angle = Math.sin(tSec * sw.speed + sw.phase) * 0.75;
+    const swX = Math.sin(angle) * sw.length;
+    const swY = sw.pivotY - Math.cos(angle) * sw.length;
+    const dz = Math.abs(sim.z - sw.z);
+    const dx = Math.abs(sim.x - swX);
+    const dy = Math.abs(sim.y - swY);
+    if (dz < 1.15 && dx < 2.2 && dy < 1.3) {
+      triggerFall('Ăn trọn khúc gỗ gai!! 🌵');
+    }
+  }
+
+  // Về đích
+  if (sim.z <= currentLevel.finishZ && !sim.finished) {
+    sim.finished = true;
+    window.SoundFX.win();
+    socket.emit('courseVictory', { elapsedMs: sim.elapsedMs, falls: sim.falls });
+  }
+}
+
+function animateVisuals(dt) {
+  // Cập nhật khúc gỗ & 2 tiều phu
+  logGroup.position.set(sim.x, sim.y, sim.z);
+  logGroup.rotation.y = sim.yaw;
+  logCylinder.rotation.x = sim.roll;
+
+  if (sim.ragdollTimer > 0) {
+    jackLeft.rotation.x = sim.ragdollSpin;
+    jackRight.rotation.x = -sim.ragdollSpin;
+  } else {
+    jackLeft.rotation.x = 0;
+    jackRight.rotation.x = 0;
+    const walkL = Math.sin(sim.roll * 2.5) * (Math.abs(sim.vL) > 0.3 ? 0.55 : 0);
+    const walkR = Math.sin(sim.roll * 2.5) * (Math.abs(sim.vR) > 0.3 ? 0.55 : 0);
+    jackLeft.userData.legL.rotation.x = walkL;
+    jackLeft.userData.legR.rotation.x = -walkL;
+    jackRight.userData.legL.rotation.x = walkR;
+    jackRight.userData.legR.rotation.x = -walkR;
+
+    // Lắc đầu & vẫy tay chibi cute khi giữ thăng bằng
+    const bob = Math.sin(performance.now() / 160) * 0.08;
+    jackLeft.userData.head.rotation.z = bob;
+    jackRight.userData.head.rotation.z = -bob;
+    jackLeft.userData.armL.rotation.z = 0.65 + bob * 1.6;
+    jackLeft.userData.armR.rotation.z = -0.65 + bob * 1.6;
+    jackRight.userData.armL.rotation.z = 0.65 - bob * 1.6;
+    jackRight.userData.armR.rotation.z = -0.65 - bob * 1.6;
+  }
+
+  // Bẫy đung đưa
+  const tSec = sim.elapsedMs / 1000;
+  for (const item of swingerPivots) {
+    item.pivot.rotation.z = Math.sin(tSec * item.sw.speed + item.sw.phase) * 0.75;
+  }
+
+  // Mây trôi & bầu trời theo nhân vật
+  if (skyDome) {
+    skyDome.position.set(sim.x, sim.y, sim.z);
+  }
+  for (const c of clouds) {
+    c.mesh.position.x += c.speed * dt;
+    if (c.mesh.position.x > 65) c.mesh.position.x = -65;
+  }
+
+  // Camera đi theo phía sau khúc gỗ
+  const camTargetX = sim.x * 0.65;
+  const camTargetY = sim.y + 4.4;
+  const camTargetZ = sim.z + 9.2;
+  camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 6);
+  camera.position.y += (camTargetY - camera.position.y) * Math.min(1, dt * 6);
+  camera.position.z += (camTargetZ - camera.position.z) * Math.min(1, dt * 8);
+  camera.lookAt(sim.x, sim.y + 1.0, sim.z - 5.0);
+
+  // Cập nhật HUD
+  const pct = Math.max(0, Math.min(100, Math.round((Math.abs(sim.z) / Math.abs(currentLevel.finishZ)) * 100)));
+  progressFill.style.width = `${pct}%`;
+  progressPct.textContent = `${pct}%`;
+  timerPlaque.textContent = formatTimer(sim.elapsedMs);
+  fallPlaque.textContent = `💀 ${sim.falls}`;
+
+  if (sim.bannerTimer > 0) {
+    sim.bannerTimer -= dt;
+    if (sim.bannerTimer <= 0) {
+      centerBanner.classList.add('hidden');
+    }
+  }
+}
+
+let lastTime = performance.now();
+let netTimer = 0;
+
+function startSelectedGame(room) {
+  roomData = room;
+  activeGameType = room.gameType || 'log';
+  lobbyScreen.classList.remove('active');
+  gameScreen.classList.add('active');
+  gameModal.classList.add('hidden');
+
+  initThree();
+
+  if (activeGameType === 'glass') {
+    logControlsEl.classList.add('hidden');
+    glassControlsEl.classList.remove('hidden');
+    glassRoleBadge.textContent = mySlot === 0 ? 'Bạn đội Mũ Xanh 👷‍♂️' : 'Bạn đội Mũ Cam 👷';
+    levelNameLabel.textContent = '🪟 Ship Tấm Kính 3D';
+    if (logGroup) logGroup.visible = false;
+
+    glassEngine = new GlassGameEngine({
+      scene,
+      worldGroup,
+      showBanner,
+      soundFX: window.SoundFX,
+      onVictory: (stats) => socket.emit('courseVictory', stats)
+    });
+    glassEngine.init();
+  } else {
+    logControlsEl.classList.remove('hidden');
+    glassControlsEl.classList.add('hidden');
+    roleBadge.textContent = mySlot === 0 ? 'Bạn đứng bên TRÁI 🪵' : 'Bạn đứng bên PHẢI 🪵';
+    if (logGroup) logGroup.visible = true;
+    loadLevel3D(room.levelIndex || 0);
+  }
+}
+
+function loop(now) {
+  const dt = Math.min(0.04, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (gameActive && threeInitialized) {
+    if (activeGameType === 'glass' && glassEngine) {
+      if (mySlot === 0) {
+        const myGIn = glassControls.getInput();
+        glassEngine.updateHost(dt, myGIn, partnerGlassInput);
+        partnerGlassInput.jump = false;
+        netTimer += dt;
+        if (netTimer >= 0.033) {
+          netTimer = 0;
+          socket.emit('worldState', glassEngine.sim);
+        }
+      } else {
+        const gIn = glassControls.getInput();
+        if (gIn.jump) {
+          socket.emit('playerInput', gIn);
+        } else {
+          netTimer += dt;
+          if (netTimer >= 0.033) {
+            netTimer = 0;
+            socket.emit('playerInput', gIn);
+          }
+        }
+      }
+      const hud = glassEngine.animate(camera, dt);
+      progressFill.style.width = `${hud.pct}%`;
+      progressPct.textContent = `${hud.pct}%`;
+      timerPlaque.textContent = formatTimer(hud.elapsedMs);
+      fallPlaque.textContent = `💥 ${hud.falls}`;
+      if (sim.bannerTimer > 0) {
+        sim.bannerTimer -= dt;
+        if (sim.bannerTimer <= 0) centerBanner.classList.add('hidden');
+      }
+    } else {
+      if (mySlot === 0) {
+        updateHostPhysics(dt);
+        netTimer += dt;
+        if (netTimer >= 0.033) {
+          netTimer = 0;
+          socket.emit('worldState', {
+            x: sim.x, y: sim.y, z: sim.z,
+            yaw: sim.yaw, roll: sim.roll,
+            vL: sim.vL, vR: sim.vR,
+            falls: sim.falls,
+            elapsedMs: sim.elapsedMs,
+            ragdollTimer: sim.ragdollTimer,
+            ragdollSpin: sim.ragdollSpin
+          });
+        }
+      } else {
+        netTimer += dt;
+        if (netTimer >= 0.033) {
+          netTimer = 0;
+          socket.emit('playerInput', controls.getInput());
+        }
+      }
+
+      animateVisuals(dt);
+    }
+    renderer.render(scene, camera);
+  }
+
+  requestAnimationFrame(loop);
+}
+
+// ============ SOCKET GAME EVENTS ============
+socket.on('roomUpdated', (room) => updateWaitingRoom(room));
+
+socket.on('gameStarted', (room) => {
+  startSelectedGame(room);
+  if (!gameActive) {
+    gameActive = true;
+    lastTime = performance.now();
+    requestAnimationFrame(loop);
+  }
+});
+
+socket.on('courseRestarted', (room) => {
+  startSelectedGame(room || roomData);
+});
+
+socket.on('partnerInput', (val) => {
+  if (activeGameType === 'glass' && typeof val === 'object') {
+    partnerGlassInput = {
+      x: val.x || 0,
+      z: val.z || 0,
+      jump: partnerGlassInput.jump || !!val.jump
+    };
+  } else {
+    partnerInput = val;
+  }
+});
+
+socket.on('worldState', (st) => {
+  if (mySlot === 0) return;
+  if (activeGameType === 'glass' && glassEngine) {
+    if (st.falls > glassEngine.sim.falls) {
+      window.SoundFX.squish();
+      showBanner('CHOANG!! VỠ KÍNH RỒI 💥🪟', 'Hồi sinh tại Checkpoint...');
+    }
+    glassEngine.sim = st;
+    return;
+  }
+  if (st.falls > sim.falls) {
+    window.SoundFX.squish();
+    showBanner('UI DỒI ÔI!! 🤣', 'Hồi sinh tại Checkpoint...');
+  }
+  Object.assign(sim, st);
+});
+
+socket.on('emoteReceived', ({ slot, emoji, text }) => {
+  const p = roomData && roomData.players[slot];
+  const name = p ? p.name : `Tiều phu ${slot + 1}`;
+  const div = document.createElement('div');
+  div.className = 'float-bubble';
+  div.textContent = `${name}: ${emoji} ${text}`;
+  floatingEmotes.appendChild(div);
+  setTimeout(() => div.remove(), 2500);
+});
+
+socket.on('courseVictory', ({ levelIndex, elapsedMs, falls }) => {
+  if (activeGameType === 'glass') {
+    modalEmoji.textContent = '🪟🏆';
+    modalTitle.textContent = 'SHIP TẤM KÍNH THÀNH CÔNG!!';
+    modalDesc.textContent = `Thời gian: ${formatTimer(elapsedMs)} • Số lần vỡ kính: ${falls} lần!`;
+    modalActionBtn.textContent = '🔄 Ship Lại Chuyến Mới';
+    modalActionBtn.onclick = () => socket.emit('restartCourse');
+    gameModal.classList.remove('hidden');
+    return;
+  }
+
+  const isFinal = (levelIndex || 0) >= LEVELS_3D.length - 1;
+  modalEmoji.textContent = isFinal ? '👑🏆' : '🎉🪵';
+  modalTitle.textContent = isFinal
+    ? 'PHÁ ĐẢO TOÀN BỘ 16 MÀN!!'
+    : `QUA MÀN ${(levelIndex || 0) + 1}/16 RỒI!!`;
+  modalDesc.textContent = `Thời gian: ${formatTimer(elapsedMs)} • Số lần bay màu: ${falls} lần!`;
+  if (isFinal) {
+    modalActionBtn.textContent = '🔄 Chơi Lại Từ Màn 1';
+    modalActionBtn.onclick = () => socket.emit('nextLevel');
+  } else {
+    modalActionBtn.textContent = '➡️ Sang Màn Tiếp Theo';
+    modalActionBtn.onclick = () => socket.emit('nextLevel');
+  }
+  gameModal.classList.remove('hidden');
+});
+
+socket.on('partnerDisconnected', (room) => {
+  gameModal.classList.remove('hidden');
+  modalEmoji.textContent = '😢';
+  modalTitle.textContent = 'Đồng đội rớt mạng rồi!';
+  modalDesc.textContent = 'Khúc gỗ không thể tự lăn một mình! Quay lại sảnh chờ để rủ bạn vào lại nhé.';
+  modalActionBtn.textContent = '🏠 Về Sảnh Chờ';
+  modalActionBtn.onclick = () => {
+    gameModal.classList.add('hidden');
+    gameScreen.classList.remove('active');
+    lobbyScreen.classList.add('active');
+    mySlot = 0;
+    updateWaitingRoom(room);
+  };
+});
