@@ -57,8 +57,14 @@ const canvas = document.getElementById('gameCanvas');
 // ============ MULTIPLAYER STATE ============
 let mySlot = 0;
 let roomData = null;
-let myToken = sessionStorage.getItem('coOpToken') || (Math.random().toString(36).slice(2) + Date.now().toString(36));
-sessionStorage.setItem('coOpToken', myToken);
+let myToken = '';
+try {
+  myToken = sessionStorage.getItem('coOpToken') || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+  sessionStorage.setItem('coOpToken', myToken);
+} catch {
+  myToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
+}
+const connStatus = document.getElementById('connStatus');
 let partnerInput = 0;
 let partnerGlassInput = { x: 0, z: 0, jump: false };
 let lastSentLogIn = null;
@@ -1043,6 +1049,10 @@ function loop(now) {
 
 // ============ SOCKET GAME EVENTS ============
 socket.on('connect', () => {
+  if (connStatus) {
+    connStatus.textContent = '🟢 Đã kết nối server! Sẵn sàng tạo/vào phòng';
+    connStatus.style.color = '#86efac';
+  }
   if (roomData && roomData.code) {
     socket.emit('rejoinRoom', { code: roomData.code, token: myToken }, (res) => {
       if (res && res.ok) {
@@ -1050,6 +1060,13 @@ socket.on('connect', () => {
         updateWaitingRoom(res.room);
       }
     });
+  }
+});
+
+socket.on('disconnect', () => {
+  if (connStatus) {
+    connStatus.textContent = '🔴 Mất kết nối, đang tự nối lại...';
+    connStatus.style.color = '#fca5a5';
   }
 });
 
