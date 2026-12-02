@@ -279,8 +279,8 @@ function initThree() {
   scene.fog = new THREE.Fog(0xb6e3ff, 48, 175);
 
   camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 320);
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(window.innerWidth, window.innerHeight);
 
   const hemi = new THREE.HemisphereLight(0xfff8e7, 0x2d5a27, 1.05);
@@ -353,18 +353,18 @@ function buildScenicBackground() {
   sun.add(halo);
   worldGroup.add(sun);
 
-  // 3. Mây trắng bồng bềnh trôi chậm
+  // 3. Mây trắng bồng bềnh (dùng chung geometry cho nhẹ)
   clouds = [];
   const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222222 });
-  for (let i = 0; i < 14; i++) {
+  const puffGeo = new THREE.SphereGeometry(2.5, 7, 6);
+  for (let i = 0; i < 8; i++) {
     const cg = new THREE.Group();
-    const puffs = 3 + (i % 3);
-    for (let p = 0; p < puffs; p++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(2.2 + (p % 2) * 0.8, 10, 10), cloudMat);
-      puff.position.set((p - 1) * 2.1, (p % 2) * 0.7, (p % 2) * 0.6);
+    for (let p = 0; p < 3; p++) {
+      const puff = new THREE.Mesh(puffGeo, cloudMat);
+      puff.position.set((p - 1) * 2.1, (p % 2) * 0.7, 0);
       cg.add(puff);
     }
-    cg.position.set(-55 + (i * 23) % 110, 22 + (i % 4) * 5, 10 - i * 17);
+    cg.position.set(-55 + (i * 29) % 110, 22 + (i % 4) * 5, 10 - i * 26);
     worldGroup.add(cg);
     clouds.push({ mesh: cg, speed: 0.8 + (i % 3) * 0.4 });
   }
@@ -454,20 +454,24 @@ function buildCourse3D() {
       base.rotation.x = pitch;
       worldGroup.add(base);
 
-      // Cây thông + hoa dại hai bên đường
+      // Cây thông + hoa dại (dùng chung geometry giảm lag GPU)
       const flowerColors = [0xff595e, 0xffca3a, 0xff85a1, 0xffffff];
-      for (let z = seg.zStart - 4; z > seg.zEnd + 2; z -= 9) {
+      const trunkGeo = new THREE.CylinderGeometry(0.35, 0.45, 2.2, 5);
+      const cone1Geo = new THREE.ConeGeometry(1.7, 3.2, 6);
+      const cone2Geo = new THREE.ConeGeometry(1.3, 2.6, 6);
+      const flowerGeo = new THREE.SphereGeometry(0.18, 5, 4);
+      for (let z = seg.zStart - 5; z > seg.zEnd + 3; z -= 16) {
         const gInfo = getGroundHeight(z);
         const py = gInfo ? gInfo.y : midY;
         for (const side of [-1, 1]) {
           const tx = side * (seg.halfWidth + 2.2 + ((Math.abs(z) * 7) % 3));
           const tree = new THREE.Group();
           const scale = 0.85 + ((Math.abs(z) % 5) * 0.12);
-          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 2.2, 6), trunkMat);
+          const trunk = new THREE.Mesh(trunkGeo, trunkMat);
           trunk.position.y = 1.1;
-          const cone1 = new THREE.Mesh(new THREE.ConeGeometry(1.7, 3.2, 7), pineMat);
+          const cone1 = new THREE.Mesh(cone1Geo, pineMat);
           cone1.position.y = 3.2;
-          const cone2 = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.6, 7), pineMat);
+          const cone2 = new THREE.Mesh(cone2Geo, pineMat);
           cone2.position.y = 4.9;
           tree.add(trunk, cone1, cone2);
           tree.scale.setScalar(scale);
@@ -476,7 +480,7 @@ function buildCourse3D() {
 
           const fx = side * (seg.halfWidth - 0.65);
           const flower = new THREE.Mesh(
-            new THREE.SphereGeometry(0.18, 6, 6),
+            flowerGeo,
             new THREE.MeshLambertMaterial({ color: flowerColors[Math.abs(Math.round(z)) % flowerColors.length] })
           );
           flower.position.set(fx, py + 0.14, z + 1.5);
@@ -885,6 +889,8 @@ function updateHostPhysics(dt) {
   }
 }
 
+let hudTimer = 0;
+
 function animateVisuals(dt) {
   // Cập nhật khúc gỗ & 2 tiều phu
   logGroup.position.set(sim.x, sim.y, sim.z);
@@ -938,12 +944,16 @@ function animateVisuals(dt) {
   camera.position.z += (camTargetZ - camera.position.z) * Math.min(1, dt * 8);
   camera.lookAt(sim.x, sim.y + 1.0, sim.z - 5.0);
 
-  // Cập nhật HUD
-  const pct = Math.max(0, Math.min(100, Math.round((Math.abs(sim.z) / Math.abs(currentLevel.finishZ)) * 100)));
-  progressFill.style.width = `${pct}%`;
-  progressPct.textContent = `${pct}%`;
-  timerPlaque.textContent = formatTimer(sim.elapsedMs);
-  fallPlaque.textContent = `💀 ${sim.falls}`;
+  // Cập nhật HUD mỗi 100ms để không gây giật DOM
+  hudTimer += dt;
+  if (hudTimer >= 0.1) {
+    hudTimer = 0;
+    const pct = Math.max(0, Math.min(100, Math.round((Math.abs(sim.z) / Math.abs(currentLevel.finishZ)) * 100)));
+    progressFill.style.width = `${pct}%`;
+    progressPct.textContent = `${pct}%`;
+    timerPlaque.textContent = formatTimer(sim.elapsedMs);
+    fallPlaque.textContent = `💀 ${sim.falls}`;
+  }
 
   if (sim.bannerTimer > 0) {
     sim.bannerTimer -= dt;
@@ -1034,10 +1044,14 @@ function loop(now) {
         }
       }
       const hud = glassEngine.animate(camera, dt);
-      progressFill.style.width = `${hud.pct}%`;
-      progressPct.textContent = `${hud.pct}%`;
-      timerPlaque.textContent = formatTimer(hud.elapsedMs);
-      fallPlaque.textContent = `💥 ${hud.falls}`;
+      hudTimer += dt;
+      if (hudTimer >= 0.1) {
+        hudTimer = 0;
+        progressFill.style.width = `${hud.pct}%`;
+        progressPct.textContent = `${hud.pct}%`;
+        timerPlaque.textContent = formatTimer(hud.elapsedMs);
+        fallPlaque.textContent = `💥 ${hud.falls}`;
+      }
       if (sim.bannerTimer > 0) {
         sim.bannerTimer -= dt;
         if (sim.bannerTimer <= 0) centerBanner.classList.add('hidden');
@@ -1064,7 +1078,7 @@ function loop(now) {
         }
       } else {
         if (targetLogSim) {
-          const k = Math.min(1, dt * 16);
+          const k = 1 - Math.exp(-12 * dt);
           sim.x += (targetLogSim.x - sim.x) * k;
           sim.y += (targetLogSim.y - sim.y) * k;
           sim.z += (targetLogSim.z - sim.z) * k;

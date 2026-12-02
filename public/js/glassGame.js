@@ -490,7 +490,7 @@ export class GlassGameEngine {
 
   interpolateRemote(dt) {
     if (!this.targetSim) return;
-    const k = Math.min(1, dt * 16);
+    const k = 1 - Math.exp(-12 * dt);
     const t = this.targetSim;
     this.sim.p1.x += (t.p1.x - this.sim.p1.x) * k;
     this.sim.p1.y += (t.p1.y - this.sim.p1.y) * k;
