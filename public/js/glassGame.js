@@ -1,11 +1,12 @@
 import * as THREE from '/vendor/three/three.module.js';
+import { GLASS_LEVELS } from './glassLevels.js';
 
 /**
- * Game 3D thứ 2: Ship Tấm Kính 3D (Carry The Glass VN)
+ * Game 3D thứ 2: Ship Tấm Kính 3D (Carry The Glass VN) — 12 Màn Chơi
  * 2 công nhân chibi mũ xanh/cam cùng khiêng 1 tấm kính vượt bệ nổi trên biển & băng chuyền.
  */
 export class GlassGameEngine {
-  constructor({ scene, worldGroup, showBanner, soundFX, onVictory, onGlassBroken, playerNames, mySlot }) {
+  constructor({ scene, worldGroup, showBanner, soundFX, onVictory, onGlassBroken, playerNames, mySlot, levelIndex }) {
     this.scene = scene;
     this.worldGroup = worldGroup;
     this.showBanner = showBanner;
@@ -14,40 +15,15 @@ export class GlassGameEngine {
     this.onGlassBroken = onGlassBroken;
     this.playerNames = playerNames || ['Người chơi 1', 'Người chơi 2'];
     this.mySlot = mySlot || 0;
+    this.level = GLASS_LEVELS[levelIndex || 0] || GLASS_LEVELS[0];
     this.partnerTarget = null;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
 
-    this.finishZ = -205;
-    this.platforms = [
-      // Bến khởi đầu & cú nhảy đầu tiên
-      { x: 0, zStart: 6, zEnd: -16, yStart: 2.0, yEnd: 2.0, halfW: 4.5, type: 'blue' },
-      { x: 0, zStart: -20, zEnd: -38, yStart: 2.0, yEnd: 2.0, halfW: 4.2, type: 'blue' },
-      // Băng chuyền đẩy ngang + chướng ngại vật ống trụ
-      { x: 0, zStart: -41, zEnd: -60, yStart: 2.0, yEnd: 2.0, halfW: 4.0, type: 'conveyor', pushX: 2.0 },
-      { x: 0, zStart: -63, zEnd: -82, yStart: 2.0, yEnd: 2.0, halfW: 4.0, type: 'conveyor', pushX: -2.0 },
-      // Checkpoint 1
-      { x: 0, zStart: -84, zEnd: -96, yStart: 2.0, yEnd: 2.0, halfW: 4.8, type: 'blue', checkpoint: 1 },
-      // Dốc đỏ nhảy xa qua khe biển ("Nhảy mạnh lên!")
-      { x: 0, zStart: -98, zEnd: -114, yStart: 2.0, yEnd: 4.4, halfW: 3.8, type: 'ramp' },
-      { x: 0, zStart: -120, zEnd: -136, yStart: 3.2, yEnd: 5.4, halfW: 3.8, type: 'ramp' },
-      // Checkpoint 2
-      { x: 0, zStart: -142, zEnd: -154, yStart: 4.5, yEnd: 4.5, halfW: 4.8, type: 'blue', checkpoint: 2 },
-      // Cầu hẹp trên cao & Đích Hải Đăng
-      { x: 0, zStart: -156, zEnd: -194, yStart: 4.5, yEnd: 6.0, halfW: 2.8, type: 'blue' },
-      { x: 0, zStart: -196, zEnd: -218, yStart: 6.0, yEnd: 6.0, halfW: 6.0, type: 'finish' }
-    ];
-
-    this.checkpoints = [
-      { x: 0, y: 2.0, z: 0 },
-      { x: 0, y: 2.0, z: -90 },
-      { x: 0, y: 4.5, z: -148 }
-    ];
-
-    this.drums = [
-      { z: -51, y: 2.6, speed: 2.4, range: 3.2, phase: 0 },
-      { z: -72, y: 2.6, speed: 2.7, range: 3.2, phase: Math.PI }
-    ];
+    this.finishZ = this.level.finishZ;
+    this.platforms = this.level.platforms;
+    this.checkpoints = this.level.checkpoints;
+    this.drums = this.level.drums;
 
     this.sim = {
       p1: { x: -1.4, y: 2.0, z: 0, vy: 0, onGround: true },
@@ -69,8 +45,8 @@ export class GlassGameEngine {
     while (this.worldGroup.children.length > 0) {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
-    this.scene.background = new THREE.Color(0x38bdf8);
-    this.scene.fog = new THREE.Fog(0xbae6fd, 55, 195);
+    this.scene.background = new THREE.Color(this.level.skyMid);
+    this.scene.fog = new THREE.Fog(this.level.fogColor, 55, 195);
 
     this._buildOceanAndIslands();
     this._buildPlatforms();
@@ -95,9 +71,9 @@ export class GlassGameEngine {
     const skyGeo = new THREE.SphereGeometry(240, 24, 16);
     const posAttr = skyGeo.attributes.position;
     const colors = [];
-    const topColor = new THREE.Color(0x0284c7);
-    const midColor = new THREE.Color(0x38bdf8);
-    const horizonColor = new THREE.Color(0xfef08a);
+    const topColor = new THREE.Color(this.level.skyTop);
+    const midColor = new THREE.Color(this.level.skyMid);
+    const horizonColor = new THREE.Color(this.level.skyHorizon);
 
     for (let i = 0; i < posAttr.count; i++) {
       const y = posAttr.getY(i);
@@ -143,10 +119,10 @@ export class GlassGameEngine {
       this.clouds.push({ mesh: cg, speed: 0.9 + (i % 3) * 0.35 });
     }
 
-    // 4. Biển xanh nhiệt đới lấp lánh
+    // 4. Biển xanh / dung nham lấp lánh
     const ocean = new THREE.Mesh(
-      new THREE.PlaneGeometry(360, 400),
-      new THREE.MeshLambertMaterial({ color: 0x0ea5e9, emissive: 0x0369a1 })
+      new THREE.PlaneGeometry(360, 460),
+      new THREE.MeshLambertMaterial({ color: this.level.oceanColor, emissive: this.level.oceanEmissive })
     );
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.set(0, -6.5, -110);
@@ -193,26 +169,28 @@ export class GlassGameEngine {
     // 6. Tháp Hải Đăng Đỏ-Trắng ở đích
     const redMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
     const whiteMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const lhZ = this.finishZ - 9;
+    const lhY = (this.level.finishY || 6) + 1.3;
     for (let i = 0; i < 5; i++) {
       const ring = new THREE.Mesh(
-        new THREE.CylinderGeometry(2.2 - i * 0.15, 2.4 - i * 0.15, 2.6, 12),
+        new THREE.CylinderGeometry(2.2 - i * 0.15, 2.4 - i * 0.15, 2.6, 10),
         i % 2 === 0 ? redMat : whiteMat
       );
-      ring.position.set(0, 7.3 + i * 2.6, -214);
+      ring.position.set(0, lhY + i * 2.6, lhZ);
       this.worldGroup.add(ring);
     }
     const beacon = new THREE.Mesh(
-      new THREE.SphereGeometry(1.5, 12, 12),
+      new THREE.SphereGeometry(1.5, 10, 10),
       new THREE.MeshBasicMaterial({ color: 0xfef08a })
     );
-    beacon.position.set(0, 20.5, -214);
+    beacon.position.set(0, lhY + 13.2, lhZ);
     this.worldGroup.add(beacon);
   }
 
   _buildPlatforms() {
-    const blueMat = new THREE.MeshLambertMaterial({ color: 0x2563eb });
+    const blueMat = new THREE.MeshLambertMaterial({ color: this.level.platColor });
     const convMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
-    const rampMat = new THREE.MeshLambertMaterial({ color: 0xe11d48 });
+    const rampMat = new THREE.MeshLambertMaterial({ color: this.level.rampColor });
     const finishMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
     const stripeMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
 

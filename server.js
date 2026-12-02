@@ -212,6 +212,7 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.players[0]?.id !== socket.id) return;
     room.gameType = gameType === 'glass' ? 'glass' : 'log';
+    room.levelIndex = 0;
     room.lastActiveAt = Date.now();
     io.to(room.code).emit('roomUpdated', getRoomSnapshot(room));
   });
@@ -219,7 +220,8 @@ io.on('connection', (socket) => {
   socket.on('selectLevel', (idx) => {
     const room = rooms.get(currentRoomCode);
     if (!room || room.players[0]?.id !== socket.id) return;
-    room.levelIndex = Math.max(0, Math.min(15, Number(idx) || 0));
+    const maxIdx = room.gameType === 'glass' ? 11 : 15;
+    room.levelIndex = Math.max(0, Math.min(maxIdx, Number(idx) || 0));
     room.lastActiveAt = Date.now();
     io.to(room.code).emit('roomUpdated', getRoomSnapshot(room));
   });
@@ -278,7 +280,8 @@ io.on('connection', (socket) => {
   socket.on('nextLevel', () => {
     const room = rooms.get(currentRoomCode);
     if (!room) return;
-    room.levelIndex = ((room.levelIndex || 0) + 1) % 16;
+    const total = room.gameType === 'glass' ? 12 : 16;
+    room.levelIndex = ((room.levelIndex || 0) + 1) % total;
     room.status = 'playing';
     io.to(room.code).emit('courseRestarted', getRoomSnapshot(room));
   });

@@ -33,6 +33,7 @@ const glassRoleBadge = document.getElementById('glassRoleBadge');
 const logControlsEl = document.getElementById('logControls');
 const glassControlsEl = document.getElementById('glassControls');
 const logLevelPicker = document.getElementById('logLevelPicker');
+const glassLevelPicker = document.getElementById('glassLevelPicker');
 
 const centerBanner = document.getElementById('centerBanner');
 const bannerTitle = document.getElementById('bannerTitle');
@@ -192,6 +193,9 @@ function updateWaitingRoom(room) {
   });
   if (logLevelPicker) {
     logLevelPicker.classList.toggle('hidden', gType !== 'log');
+  }
+  if (glassLevelPicker) {
+    glassLevelPicker.classList.toggle('hidden', gType !== 'glass');
   }
 
   const selIdx = room.levelIndex || 0;
@@ -904,7 +908,9 @@ function updateHostPhysics(dt) {
   sim.vR += (targetR - sim.vR) * Math.min(1, dt * fric);
 
   const forwardSpeed = (sim.vL + sim.vR) * 0.5;
-  const turnSpeed = (sim.vL - sim.vR) * 0.25;
+  // Bên Trái (vL) tiến nhanh hơn -> đầu trái tiến lên -> khúc gỗ xoay sang PHẢI (yaw âm)
+  // Bên Phải (vR) tiến nhanh hơn -> đầu phải tiến lên -> khúc gỗ xoay sang TRÁI (yaw dương)
+  const turnSpeed = (sim.vR - sim.vL) * 0.28;
 
   sim.yaw += turnSpeed * dt;
   sim.x += -Math.sin(sim.yaw) * forwardSpeed * dt;
@@ -1072,9 +1078,11 @@ function startSelectedGame(room) {
       soundFX: window.SoundFX,
       playerNames: pNames,
       mySlot,
+      levelIndex: room.levelIndex || 0,
       onVictory: (stats) => socket.emit('courseVictory', stats),
       onGlassBroken: (info) => socket.emit('glassBroken', info)
     });
+    levelNameLabel.textContent = glassEngine.level.name;
     glassEngine.init();
   } else {
     logControlsEl.classList.remove('hidden');
@@ -1139,26 +1147,28 @@ function loop(now) {
           });
         }
       } else {
-        // Client-side prediction cho Lăn Khúc Gỗ -> 0ms cảm giác khựng!
+        // Client-side prediction đúng chiều vật lý + bám độ cao mặt đường -> siêu mượt 60fps!
         const curIn = controls.getInput();
         const fric = currentLevel.friction || 6.5;
         sim.vR += (curIn * 7.5 - sim.vR) * Math.min(1, dt * fric);
         if (sim.ragdollTimer <= 0) {
           const fwd = (sim.vL + sim.vR) * 0.5;
-          const trn = (sim.vL - sim.vR) * 0.25;
+          const trn = (sim.vR - sim.vL) * 0.28;
           sim.yaw += trn * dt;
           sim.x += -Math.sin(sim.yaw) * fwd * dt;
           sim.z += -Math.cos(sim.yaw) * fwd * dt;
           sim.roll -= fwd * dt * 1.8;
+          const gInfo = getGroundHeight(sim.z);
+          if (gInfo) sim.y = gInfo.y + 0.55;
         }
         if (targetLogSim) {
-          const k = 1 - Math.exp(-10 * dt);
+          const k = 1 - Math.exp(-6 * dt);
           sim.x += (targetLogSim.x - sim.x) * k;
           sim.y += (targetLogSim.y - sim.y) * k;
           sim.z += (targetLogSim.z - sim.z) * k;
           sim.yaw += (targetLogSim.yaw - sim.yaw) * k;
           sim.roll += (targetLogSim.roll - sim.roll) * k;
-          sim.vL = targetLogSim.vL;
+          sim.vL += (targetLogSim.vL - sim.vL) * k;
           sim.falls = targetLogSim.falls;
           sim.elapsedMs = targetLogSim.elapsedMs;
           sim.ragdollTimer = targetLogSim.ragdollTimer;
@@ -1262,11 +1272,14 @@ socket.on('emoteReceived', ({ slot, emoji, text }) => {
 
 socket.on('courseVictory', ({ levelIndex, elapsedMs, falls }) => {
   if (activeGameType === 'glass') {
-    modalEmoji.textContent = '🪟🏆';
-    modalTitle.textContent = 'SHIP TẤM KÍNH THÀNH CÔNG!!';
+    const isFinalGlass = (levelIndex || 0) >= 11;
+    modalEmoji.textContent = isFinalGlass ? '👑🪟' : '🪟🏆';
+    modalTitle.textContent = isFinalGlass
+      ? 'PHÁ ĐẢO TOÀN BỘ 12 MÀN SHIP KÍNH!!'
+      : `SHIP KÍNH MÀN ${(levelIndex || 0) + 1}/12 THÀNH CÔNG!!`;
     modalDesc.textContent = `Thời gian: ${formatTimer(elapsedMs)} • Số lần vỡ kính: ${falls} lần!`;
-    modalActionBtn.textContent = '🔄 Ship Lại Chuyến Mới';
-    modalActionBtn.onclick = () => socket.emit('restartCourse');
+    modalActionBtn.textContent = isFinalGlass ? '🔄 Chơi Lại Từ Màn 1' : '➡️ Sang Màn Tiếp Theo';
+    modalActionBtn.onclick = () => socket.emit('nextLevel');
     gameModal.classList.remove('hidden');
     return;
   }
