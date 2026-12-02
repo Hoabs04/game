@@ -150,43 +150,43 @@ export class GlassGameEngine {
     ocean.position.set(0, -6.5, -110);
     this.worldGroup.add(ocean);
 
-    // 5. Đảo cát + cây dừa cong + thuyền buồm
+    // 5. Đảo cát + cây dừa (dùng chung geometry -> chỉ vài Draw Calls!)
     const sandMat = new THREE.MeshLambertMaterial({ color: 0xfde68a });
     const trunkMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
     const leafMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
-    const boatMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
-    const sailMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const islandGeo = new THREE.CylinderGeometry(7.5, 11, 2.5, 8);
+    const trunkGeo = new THREE.CylinderGeometry(0.28, 0.45, 5.2, 5);
+    const frondGeo = new THREE.ConeGeometry(1.4, 3.0, 5);
 
-    for (let z = -15; z >= -205; z -= 44) {
-      for (const side of [-1, 1]) {
-        const ix = side * (22 + (Math.abs(z) % 8));
-        const island = new THREE.Mesh(new THREE.CylinderGeometry(7.5, 11, 2.5, 12), sandMat);
-        island.position.set(ix, -5.8, z);
-        this.worldGroup.add(island);
-
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.45, 5.2, 6), trunkMat);
-        trunk.position.set(ix, -2.5, z);
-        trunk.rotation.z = -side * 0.14;
-        for (let f = 0; f < 4; f++) {
-          const frond = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3.0, 5), leafMat);
-          frond.position.set(ix + side * 0.35, 0.2, z);
-          frond.rotation.z = Math.PI * 0.45 * Math.cos((f * Math.PI) / 2);
-          frond.rotation.x = Math.PI * 0.45 * Math.sin((f * Math.PI) / 2);
-          this.worldGroup.add(frond);
-        }
-        this.worldGroup.add(trunk);
-
-        // Thuyền buồm nhỏ trên biển
-        if (Math.abs(z) % 88 === 15) {
-          const bx = -side * 15;
-          const hull = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.8, 1.2), boatMat);
-          hull.position.set(bx, -6.1, z - 14);
-          const sail = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2.8, 3), sailMat);
-          sail.position.set(bx, -4.4, z - 14);
-          this.worldGroup.add(hull, sail);
-        }
-      }
+    const islandPts = [];
+    for (let z = -20; z >= -200; z -= 55) {
+      islandPts.push({ x: -(23 + (Math.abs(z) % 7)), z, side: -1 });
+      islandPts.push({ x: (23 + (Math.abs(z) % 7)), z, side: 1 });
     }
+    const islandInst = new THREE.InstancedMesh(islandGeo, sandMat, islandPts.length);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, islandPts.length);
+    const frondInst = new THREE.InstancedMesh(frondGeo, leafMat, islandPts.length);
+    const d = new THREE.Object3D();
+    islandPts.forEach((pt, i) => {
+      d.rotation.set(0, 0, 0);
+      d.position.set(pt.x, -5.8, pt.z);
+      d.updateMatrix();
+      islandInst.setMatrixAt(i, d.matrix);
+
+      d.position.set(pt.x, -2.5, pt.z);
+      d.rotation.set(0, 0, -pt.side * 0.14);
+      d.updateMatrix();
+      trunkInst.setMatrixAt(i, d.matrix);
+
+      d.position.set(pt.x + pt.side * 0.35, 0.5, pt.z);
+      d.rotation.set(0, 0, 0);
+      d.updateMatrix();
+      frondInst.setMatrixAt(i, d.matrix);
+    });
+    islandInst.instanceMatrix.needsUpdate = true;
+    trunkInst.instanceMatrix.needsUpdate = true;
+    frondInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(islandInst, trunkInst, frondInst);
 
     // 6. Tháp Hải Đăng Đỏ-Trắng ở đích
     const redMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });

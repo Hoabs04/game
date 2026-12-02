@@ -304,8 +304,14 @@ function initThree() {
   scene.background = new THREE.Color(0x7ec8f8);
   scene.fog = new THREE.Fog(0xb6e3ff, 48, 175);
 
-  camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 320);
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 280);
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    alpha: false,
+    stencil: false,
+    powerPreference: 'high-performance'
+  });
   renderer.setPixelRatio(1);
   renderer.setSize(window.innerWidth, window.innerHeight);
 
@@ -328,14 +334,36 @@ function initThree() {
   });
 }
 
+function clearWorldGroup() {
+  if (!worldGroup) return;
+  const disposedGeos = new Set();
+  const disposedMats = new Set();
+  worldGroup.traverse((obj) => {
+    if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+      disposedGeos.add(obj.geometry);
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!disposedMats.has(m)) {
+          disposedMats.add(m);
+          if (m.map) m.map.dispose();
+          m.dispose();
+        }
+      }
+    }
+  });
+  while (worldGroup.children.length > 0) {
+    worldGroup.remove(worldGroup.children[0]);
+  }
+}
+
 function loadLevel3D(levelIdx) {
   currentLevel = LEVELS_3D[levelIdx] || LEVELS_3D[0];
   levelNameLabel.textContent = currentLevel.name;
 
-  // Xóa cảnh cũ
-  while (worldGroup.children.length > 0) {
-    worldGroup.remove(worldGroup.children[0]);
-  }
+  clearWorldGroup();
   scene.background = new THREE.Color(currentLevel.skyMid);
   scene.fog = new THREE.Fog(currentLevel.fogColor, 48, 175);
 
@@ -395,27 +423,37 @@ function buildScenicBackground() {
     clouds.push({ mesh: cg, speed: 0.8 + (i % 3) * 0.4 });
   }
 
-  // 4. Dãy núi tuyết hùng vĩ hai bên và phía xa
+  // 4. Dãy núi tuyết hùng vĩ (InstancedMesh -> chỉ 2 Draw Calls cho cả dãy núi!)
   const mountainMat = new THREE.MeshLambertMaterial({ color: 0x5b6b8c });
   const snowMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-  const addMountain = (x, y, z, r, h) => {
-    const mGroup = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mountainMat);
-    base.position.y = h / 2;
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.38, h * 0.38, 7), snowMat);
-    cap.position.y = h * 0.82;
-    mGroup.add(base, cap);
-    mGroup.position.set(x, y, z);
-    worldGroup.add(mGroup);
-  };
-
-  for (let z = 10; z >= -230; z -= 34) {
-    addMountain(-38 - (Math.abs(z) % 14), -12, z, 22, 42 + (Math.abs(z) % 12));
-    addMountain(38 + (Math.abs(z) % 16), -12, z - 12, 24, 46 + (Math.abs(z) % 10));
+  const mCoords = [];
+  for (let z = 10; z >= -230; z -= 42) {
+    mCoords.push({ x: -40 - (Math.abs(z) % 12), y: -12, z, r: 22, h: 44 + (Math.abs(z) % 10) });
+    mCoords.push({ x: 40 + (Math.abs(z) % 14), y: -12, z: z - 16, r: 24, h: 46 + (Math.abs(z) % 10) });
   }
-  addMountain(-24, -8, -245, 34, 68);
-  addMountain(26, -8, -248, 36, 72);
-  addMountain(0, -8, -260, 42, 82);
+  mCoords.push({ x: -24, y: -8, z: -245, r: 34, h: 68 });
+  mCoords.push({ x: 26, y: -8, z: -248, r: 36, h: 72 });
+  mCoords.push({ x: 0, y: -8, z: -260, r: 42, h: 82 });
+
+  const baseMGeo = new THREE.ConeGeometry(1, 1, 6);
+  const capMGeo = new THREE.ConeGeometry(0.38, 0.38, 6);
+  const mBaseInst = new THREE.InstancedMesh(baseMGeo, mountainMat, mCoords.length);
+  const mCapInst = new THREE.InstancedMesh(capMGeo, snowMat, mCoords.length);
+  const dummy = new THREE.Object3D();
+  mCoords.forEach((m, idx) => {
+    dummy.position.set(m.x, m.y + m.h / 2, m.z);
+    dummy.scale.set(m.r, m.h, m.r);
+    dummy.updateMatrix();
+    mBaseInst.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(m.x, m.y + m.h * 0.82, m.z);
+    dummy.scale.set(m.r, m.h, m.r);
+    dummy.updateMatrix();
+    mCapInst.setMatrixAt(idx, dummy.matrix);
+  });
+  mBaseInst.instanceMatrix.needsUpdate = true;
+  mCapInst.instanceMatrix.needsUpdate = true;
+  worldGroup.add(mBaseInst, mCapInst);
 
   // 5. Dòng sông / dung nham dưới thung lũng
   const river = new THREE.Mesh(
@@ -455,6 +493,10 @@ function buildCourse3D() {
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
   const spikeMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
 
+  // Thu thập vị trí cây thông để gộp thành InstancedMesh (chỉ 3 Draw Calls cho cả rừng!)
+  const treePositions = [];
+  const rockGeo = new THREE.DodecahedronGeometry(3.6, 0);
+
   for (const seg of currentLevel.segments) {
     const len = seg.zStart - seg.zEnd;
     const midZ = (seg.zStart + seg.zEnd) / 2;
@@ -480,44 +522,23 @@ function buildCourse3D() {
       base.rotation.x = pitch;
       worldGroup.add(base);
 
-      // Cây thông + hoa dại (dùng chung geometry giảm lag GPU)
-      const flowerColors = [0xff595e, 0xffca3a, 0xff85a1, 0xffffff];
-      const trunkGeo = new THREE.CylinderGeometry(0.35, 0.45, 2.2, 5);
-      const cone1Geo = new THREE.ConeGeometry(1.7, 3.2, 6);
-      const cone2Geo = new THREE.ConeGeometry(1.3, 2.6, 6);
-      const flowerGeo = new THREE.SphereGeometry(0.18, 5, 4);
       for (let z = seg.zStart - 5; z > seg.zEnd + 3; z -= 16) {
         const gInfo = getGroundHeight(z);
         const py = gInfo ? gInfo.y : midY;
         for (const side of [-1, 1]) {
-          const tx = side * (seg.halfWidth + 2.2 + ((Math.abs(z) * 7) % 3));
-          const tree = new THREE.Group();
-          const scale = 0.85 + ((Math.abs(z) % 5) * 0.12);
-          const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-          trunk.position.y = 1.1;
-          const cone1 = new THREE.Mesh(cone1Geo, pineMat);
-          cone1.position.y = 3.2;
-          const cone2 = new THREE.Mesh(cone2Geo, pineMat);
-          cone2.position.y = 4.9;
-          tree.add(trunk, cone1, cone2);
-          tree.scale.setScalar(scale);
-          tree.position.set(tx, py, z);
-          worldGroup.add(tree);
-
-          const fx = side * (seg.halfWidth - 0.65);
-          const flower = new THREE.Mesh(
-            flowerGeo,
-            new THREE.MeshLambertMaterial({ color: flowerColors[Math.abs(Math.round(z)) % flowerColors.length] })
-          );
-          flower.position.set(fx, py + 0.14, z + 1.5);
-          worldGroup.add(flower);
+          treePositions.push({
+            x: side * (seg.halfWidth + 2.2 + ((Math.abs(z) * 7) % 3)),
+            y: py,
+            z,
+            scale: 0.85 + ((Math.abs(z) % 5) * 0.12)
+          });
         }
       }
     } else {
       // Cặp thanh gỗ / băng hẹp bắc qua khe vực
       for (const railX of [-1.25, 1.25]) {
         const rail = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.34, 0.34, slopeLen, 10),
+          new THREE.CylinderGeometry(0.34, 0.34, slopeLen, 8),
           woodMat
         );
         rail.position.set(railX, midY - 0.3, midZ);
@@ -525,9 +546,9 @@ function buildCourse3D() {
         worldGroup.add(rail);
       }
 
-      for (let i = 0; i < 4; i++) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.8, 0), rockMat);
-        rock.position.set((i % 2 === 0 ? -3.5 : 3.5), midY - 6.5, midZ - 10 + i * 7);
+      for (let i = 0; i < 3; i++) {
+        const rock = new THREE.Mesh(rockGeo, rockMat);
+        rock.position.set((i % 2 === 0 ? -3.8 : 3.8), midY - 6.5, midZ - 8 + i * 9);
         worldGroup.add(rock);
       }
     }
@@ -542,6 +563,34 @@ function buildCourse3D() {
       flag.position.set(-seg.halfWidth + 1.3, seg.yStart + 2.8, seg.zStart - 3);
       worldGroup.add(pole, flag);
     }
+  }
+
+  if (treePositions.length > 0) {
+    const trunkGeo = new THREE.CylinderGeometry(0.35, 0.45, 2.2, 5);
+    const cone1Geo = new THREE.ConeGeometry(1.7, 3.2, 6);
+    const cone2Geo = new THREE.ConeGeometry(1.3, 2.6, 6);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
+    const cone1Inst = new THREE.InstancedMesh(cone1Geo, pineMat, treePositions.length);
+    const cone2Inst = new THREE.InstancedMesh(cone2Geo, pineMat, treePositions.length);
+    const d = new THREE.Object3D();
+    treePositions.forEach((t, i) => {
+      d.scale.setScalar(t.scale);
+      d.position.set(t.x, t.y + 1.1 * t.scale, t.z);
+      d.updateMatrix();
+      trunkInst.setMatrixAt(i, d.matrix);
+
+      d.position.set(t.x, t.y + 3.2 * t.scale, t.z);
+      d.updateMatrix();
+      cone1Inst.setMatrixAt(i, d.matrix);
+
+      d.position.set(t.x, t.y + 4.9 * t.scale, t.z);
+      d.updateMatrix();
+      cone2Inst.setMatrixAt(i, d.matrix);
+    });
+    trunkInst.instanceMatrix.needsUpdate = true;
+    cone1Inst.instanceMatrix.needsUpdate = true;
+    cone2Inst.instanceMatrix.needsUpdate = true;
+    worldGroup.add(trunkInst, cone1Inst, cone2Inst);
   }
 
   // Bẫy khúc gỗ gai đung đưa
@@ -916,6 +965,7 @@ function updateHostPhysics(dt) {
 }
 
 let hudTimer = 0;
+const camLook = { x: 0, y: 1.5, z: -5 };
 
 function animateVisuals(dt) {
   // Cập nhật khúc gỗ & 2 tiều phu
@@ -961,14 +1011,15 @@ function animateVisuals(dt) {
     if (c.mesh.position.x > 65) c.mesh.position.x = -65;
   }
 
-  // Camera đi theo phía sau khúc gỗ
-  const camTargetX = sim.x * 0.65;
-  const camTargetY = sim.y + 4.4;
-  const camTargetZ = sim.z + 9.2;
-  camera.position.x += (camTargetX - camera.position.x) * Math.min(1, dt * 6);
-  camera.position.y += (camTargetY - camera.position.y) * Math.min(1, dt * 6);
-  camera.position.z += (camTargetZ - camera.position.z) * Math.min(1, dt * 8);
-  camera.lookAt(sim.x, sim.y + 1.0, sim.z - 5.0);
+  // Camera đi theo phía sau khúc gỗ (nội suy cả vị trí lẫn điểm nhìn -> triệt tiêu rung giật)
+  const camK = 1 - Math.exp(-8 * dt);
+  camera.position.x += (sim.x * 0.65 - camera.position.x) * camK;
+  camera.position.y += (sim.y + 4.4 - camera.position.y) * camK;
+  camera.position.z += (sim.z + 9.2 - camera.position.z) * (1 - Math.exp(-10 * dt));
+  camLook.x += (sim.x - camLook.x) * camK;
+  camLook.y += (sim.y + 1.0 - camLook.y) * camK;
+  camLook.z += (sim.z - 5.0 - camLook.z) * camK;
+  camera.lookAt(camLook.x, camLook.y, camLook.z);
 
   // Cập nhật HUD mỗi 100ms để không gây giật DOM
   hudTimer += dt;
@@ -1007,6 +1058,7 @@ function startSelectedGame(room) {
   ];
 
   if (activeGameType === 'glass') {
+    clearWorldGroup();
     logControlsEl.classList.add('hidden');
     glassControlsEl.classList.remove('hidden');
     glassRoleBadge.textContent = mySlot === 0 ? 'Bạn đội Mũ Xanh 👷‍♂️' : 'Bạn đội Mũ Cam 👷';
