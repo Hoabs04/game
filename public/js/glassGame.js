@@ -1,5 +1,6 @@
 import * as THREE from '/vendor/three/three.module.js';
 import { GLASS_LEVELS } from './glassLevels.js';
+import { createCheckerTexture, createOceanTexture, createShadowDisc } from './art.js';
 
 /**
  * Game 3D thứ 2: Ship Tấm Kính 3D (Carry The Glass VN) — 12 Màn Chơi
@@ -127,10 +128,12 @@ export class GlassGameEngine {
       this.clouds.push({ mesh: cg, speed: 0.9 + (i % 3) * 0.35 });
     }
 
-    // 4. Biển xanh / dung nham lấp lánh (mở rộng phủ kín map dài)
+    // 4. Biển xanh / dung nham lấp lánh với texture sóng cuộn nhẹ
+    const hexStr = '#' + new THREE.Color(this.level.oceanColor).getHexString();
+    this.oceanTex = createOceanTexture(hexStr, '#ffffff');
     const ocean = new THREE.Mesh(
       new THREE.PlaneGeometry(380, 720),
-      new THREE.MeshLambertMaterial({ color: this.level.oceanColor, emissive: this.level.oceanEmissive })
+      new THREE.MeshLambertMaterial({ map: this.oceanTex, emissive: this.level.oceanEmissive, emissiveIntensity: 0.25 })
     );
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.set(0, -6.5, -180);
@@ -201,8 +204,9 @@ export class GlassGameEngine {
     const rampMat = new THREE.MeshLambertMaterial({ color: this.level.rampColor });
     const movingMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     const trampMat = new THREE.MeshLambertMaterial({ color: 0xc026d3 });
-    const finishMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+    const finishMat = new THREE.MeshLambertMaterial({ map: createCheckerTexture() });
     const stripeMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    const trimMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
 
     this.movingPlatMeshes = [];
     this.blinkPlatMeshes = [];
@@ -229,6 +233,12 @@ export class GlassGameEngine {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(p.halfW * 2, 1.4, slopeLen), mat);
       mesh.position.set(p.x, midY - 0.7, midZ);
       mesh.rotation.x = pitch;
+      // Viền trắng sáng giúp từng bệ nổi bật rõ nét trên mặt biển
+      if (p.type !== 'blink') {
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(p.halfW * 2 + 0.22, 0.16, slopeLen + 0.14), trimMat);
+        trim.position.y = 0.64;
+        mesh.add(trim);
+      }
       this.worldGroup.add(mesh);
 
       if (p.type === 'moving') {
@@ -318,12 +328,23 @@ export class GlassGameEngine {
     bootR.position.set(0, -0.2, -0.03);
     legR.add(rMesh, bootR);
 
-    // Thân chibi mặc áo phản quang bảo hộ
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.33, 14, 12), shirtMat);
+    // Thân chibi mặc áo phản quang bảo hộ + dây đeo + khăn cổ bay nhẹ
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.33, 12, 10), shirtMat);
     body.position.y = 0.65;
     body.scale.set(1.02, 0.98, 0.88);
-    const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.34, 12), vestMat);
+    const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.34, 0.35, 10), vestMat);
     vest.position.y = 0.64;
+    const reflectBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.33, 0.34, 0.08, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    reflectBand.position.y = 0.62;
+    const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.14), bootMat);
+    pouch.position.set(0, 0.56, 0.31);
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 6, 12), bootMat);
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.y = 0.9;
+    const shadow = createShadowDisc(0.42);
 
     // Tay chibi vươn về phía tấm kính
     const armInner = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.38, 8), shirtMat);
@@ -358,7 +379,7 @@ export class GlassGameEngine {
       head.add(eye, sparkle, cheek);
     }
 
-    g.add(legL, legR, body, vest, armInner, armOuter, head);
+    g.add(shadow, legL, legR, body, vest, reflectBand, pouch, scarf, armInner, armOuter, head);
     g.userData = { legL, legR, head };
     return g;
   }
@@ -397,13 +418,19 @@ export class GlassGameEngine {
     this.worker2.add(this._createNameTag(this.playerNames[1], '#f97316'));
     this.worldGroup.add(this.worker1, this.worker2);
 
-    const glassGeo = new THREE.BoxGeometry(1.0, 0.12, 1.1);
-    const glassMat = new THREE.MeshLambertMaterial({
-      color: 0x67e8f9,
-      transparent: true,
-      opacity: 0.65
-    });
-    this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
+    // Tấm kính xanh bóng có khung viền trắng sắc nét
+    const glassGrp = new THREE.Group();
+    const glassPane = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.1, 1.08),
+      new THREE.MeshLambertMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.68, emissive: 0x0891b2, emissiveIntensity: 0.2 })
+    );
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const edgeF = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.13, 0.07), frameMat);
+    edgeF.position.z = 0.54;
+    const edgeB = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.13, 0.07), frameMat);
+    edgeB.position.z = -0.54;
+    glassGrp.add(glassPane, edgeF, edgeB);
+    this.glassMesh = glassGrp;
     this.worldGroup.add(this.glassMesh);
   }
 
@@ -661,6 +688,9 @@ export class GlassGameEngine {
     this.worker1.userData.head.rotation.z = Math.sin(performance.now() / 220) * 0.07;
     this.worker2.userData.head.rotation.z = -Math.sin(performance.now() / 220) * 0.07;
 
+    if (this.oceanTex) {
+      this.oceanTex.offset.y -= dt * 0.25;
+    }
     if (this.skyDome) {
       this.skyDome.position.set((p1.x + p2.x) / 2, 0, (p1.z + p2.z) / 2);
     }

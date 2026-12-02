@@ -1,6 +1,7 @@
 import * as THREE from '/vendor/three/three.module.js';
 import { LEVELS_3D } from './levels3d.js';
 import { GlassGameEngine } from './glassGame.js';
+import { createGrassPathTexture, createWoodTexture, createCheckerTexture, createPlaidTexture } from './art.js';
 
 const socket = io({ transports: ['websocket', 'polling'] });
 const controls = new window.LogControls();
@@ -495,9 +496,12 @@ function buildScenicBackground() {
 }
 
 function buildCourse3D() {
-  const grassMat = new THREE.MeshLambertMaterial({ color: currentLevel.groundColor });
+  const groundHex = '#' + new THREE.Color(currentLevel.groundColor).getHexString();
+  const dirtHex = '#' + new THREE.Color(currentLevel.dirtColor).getHexString();
+  const railHex = '#' + new THREE.Color(currentLevel.railColor).getHexString();
+  const grassMat = new THREE.MeshLambertMaterial({ map: createGrassPathTexture(groundHex, '#d4a373') });
   const dirtMat = new THREE.MeshLambertMaterial({ color: currentLevel.dirtColor });
-  const woodMat = new THREE.MeshLambertMaterial({ color: currentLevel.railColor });
+  const woodMat = new THREE.MeshLambertMaterial({ map: createWoodTexture(railHex, dirtHex) });
   const rockMat = new THREE.MeshLambertMaterial({ color: 0x7a8086 });
   const pineMat = new THREE.MeshLambertMaterial({ color: currentLevel.treeColor });
   const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
@@ -702,7 +706,7 @@ function buildCourse3D() {
   archR.position.set(3.5, fy + 2.5, currentLevel.finishZ);
   const banner = new THREE.Mesh(
     new THREE.BoxGeometry(7.6, 1.3, 0.3),
-    new THREE.MeshLambertMaterial({ color: 0xef4444 })
+    new THREE.MeshLambertMaterial({ map: createCheckerTexture() })
   );
   banner.position.set(0, fy + 4.6, currentLevel.finishZ);
   worldGroup.add(archL, archR, banner);
@@ -711,7 +715,9 @@ function buildCourse3D() {
 function createLumberjack(hatColor, earType = 'bear') {
   const group = new THREE.Group();
   const skinMat = new THREE.MeshLambertMaterial({ color: 0xffe0c2 });
-  const shirtMat = new THREE.MeshLambertMaterial({ color: earType === 'bear' ? 0xff6b6b : 0xff9f43 });
+  const shirtMat = new THREE.MeshLambertMaterial({
+    map: createPlaidTexture(earType === 'bear' ? '#ef4444' : '#f97316', '#1e293b')
+  });
   const overallMat = new THREE.MeshLambertMaterial({ color: 0x3b82f6 });
   const bootMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
   const hatMat = new THREE.MeshLambertMaterial({ color: hatColor });
@@ -745,10 +751,15 @@ function createLumberjack(hatColor, earType = 'bear') {
   bodyMesh.scale.set(1.05, 1.0, 0.92);
   const overalls = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.35, 0.28, 12), overallMat);
   overalls.position.y = -0.14;
-  // Ba lô gỗ mini phía sau lưng (nhìn từ camera siêu cute)
+  // Ba lô gỗ mini có khóa vàng + khăn quàng cổ chibi (nhìn từ camera siêu cưng!)
   const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.36, 0.18), hatMat);
   backpack.position.set(0, 0.04, 0.32);
-  torso.add(bodyMesh, overalls, backpack);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 0.06), bootMat);
+  buckle.position.set(0, 0.08, 0.42);
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 6, 12), bootMat);
+  scarf.rotation.x = Math.PI / 2;
+  scarf.position.y = 0.28;
+  torso.add(bodyMesh, overalls, backpack, buckle, scarf);
 
   // Tay ngắn vẫy vẫy giữ thăng bằng
   const armL = new THREE.Group();
@@ -864,7 +875,7 @@ function setCharacterName(charGroup, text, colorHex) {
 function buildLogAndLumberjacks() {
   logGroup = new THREE.Group();
 
-  const barkMat = new THREE.MeshLambertMaterial({ color: 0x7a4b23 });
+  const barkMat = new THREE.MeshLambertMaterial({ map: createWoodTexture('#8c5828', '#522e12') });
   const ringMat = new THREE.MeshLambertMaterial({ color: 0xe6c38c });
   const logGeo = new THREE.CylinderGeometry(0.55, 0.55, 3.8, 14);
   logGeo.rotateZ(Math.PI / 2);
