@@ -137,12 +137,55 @@ function buildGlassLevel(idx) {
   // Checkpoint 2
   platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 12, yStart: curY, yEnd: curY, halfW: 4.6, type: 'blue', checkpoint: 2 });
   checkpoints.push({ x: 0, y: curY, z: curZ - 6 });
-  curZ -= 14;
+  curZ -= 15;
 
-  // Cầu cuối về Tháp Hải Đăng
-  const bridgeLen = 22 + stage * 4;
-  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - bridgeLen, yStart: curY, yEnd: curY + 1.2, halfW: Math.max(2.5, 3.1 - idx * 0.04), type: 'blue' });
+  // Chặng 3 (mở rộng map dài gấp đôi!): Kết hợp đa dạng chướng ngại vật
+  if (idx % 3 === 0) {
+    // Băng chuyền đôi ngược chiều + 2 ống trụ lăn
+    const push = 1.9 + idx * 0.12;
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 20, yStart: curY, yEnd: curY, halfW: baseW - 0.2, type: 'conveyor', pushX: push });
+    drums.push({ z: curZ - 10, y: curY + 0.6, speed: 2.2 + idx * 0.08, range: 2.8, phase: idx + 1 });
+    curZ -= 20 + 3.4;
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 20, yStart: curY, yEnd: curY, halfW: baseW - 0.2, type: 'conveyor', pushX: -push });
+    drums.push({ z: curZ - 10, y: curY + 0.6, speed: 2.4 + idx * 0.08, range: 2.8, phase: idx + 3 });
+    curZ -= 20 + 3.4;
+  } else if (idx % 3 === 1) {
+    // Sàn di chuyển ngang + Sàn thanh quét xoay
+    platforms.push({
+      x: 0, zStart: curZ, zEnd: curZ - 15, yStart: curY, yEnd: curY,
+      halfW: 3.1, type: 'moving', moveRange: 3.3, moveSpeed: 1.3 + chapter * 0.15, movePhase: idx + 1.5
+    });
+    curZ -= 15 + 3.6;
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 22, yStart: curY, yEnd: curY, halfW: 4.2, type: 'blue' });
+    spinners.push({ x: 0, y: curY + 0.45, z: curZ - 11, radius: 4.0, speed: 1.85 + chapter * 0.25, phase: idx + 2 });
+    curZ -= 22 + 3.4;
+  } else {
+    // Đệm lò xo bật cao + 2 Sàn kính tàng hình
+    platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 12, yStart: curY, yEnd: curY, halfW: baseW, type: 'trampoline' });
+    curZ -= 12 + 4.4;
+    curY += 3.6;
+    for (let b = 0; b < 2; b++) {
+      platforms.push({
+        x: 0, zStart: curZ, zEnd: curZ - 13, yStart: curY, yEnd: curY,
+        halfW: 3.4, type: 'blink', period: 4.8, phase: b * 2.1 + 1
+      });
+      curZ -= 13 + 3.2;
+    }
+  }
+
+  // Checkpoint 3
+  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 12, yStart: curY, yEnd: curY, halfW: 4.6, type: 'blue', checkpoint: 3 });
+  checkpoints.push({ x: 0, y: curY, z: curZ - 6 });
+  curZ -= 15;
+
+  // Dốc đỏ nhảy xa + Cầu dài về Tháp Hải Đăng
+  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - 15, yStart: curY, yEnd: curY + 2.0, halfW: 3.5, type: 'ramp' });
   curY += 1.2;
+  curZ -= 15 + gapSize + 0.5;
+
+  const bridgeLen = 28 + stage * 5;
+  platforms.push({ x: 0, zStart: curZ, zEnd: curZ - bridgeLen, yStart: curY, yEnd: curY + 1.4, halfW: Math.max(2.5, 3.1 - idx * 0.04), type: 'blue' });
+  curY += 1.4;
   curZ -= bridgeLen + 2.4;
 
   // Đảo Đích Hải Đăng

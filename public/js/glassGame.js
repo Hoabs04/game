@@ -127,13 +127,13 @@ export class GlassGameEngine {
       this.clouds.push({ mesh: cg, speed: 0.9 + (i % 3) * 0.35 });
     }
 
-    // 4. Biển xanh / dung nham lấp lánh
+    // 4. Biển xanh / dung nham lấp lánh (mở rộng phủ kín map dài)
     const ocean = new THREE.Mesh(
-      new THREE.PlaneGeometry(360, 460),
+      new THREE.PlaneGeometry(380, 720),
       new THREE.MeshLambertMaterial({ color: this.level.oceanColor, emissive: this.level.oceanEmissive })
     );
     ocean.rotation.x = -Math.PI / 2;
-    ocean.position.set(0, -6.5, -110);
+    ocean.position.set(0, -6.5, -180);
     this.worldGroup.add(ocean);
 
     // 5. Đảo cát + cây dừa (dùng chung geometry -> chỉ vài Draw Calls!)
@@ -145,7 +145,7 @@ export class GlassGameEngine {
     const frondGeo = new THREE.ConeGeometry(1.4, 3.0, 5);
 
     const islandPts = [];
-    for (let z = -20; z >= -200; z -= 55) {
+    for (let z = -20; z >= -320; z -= 60) {
       islandPts.push({ x: -(23 + (Math.abs(z) % 7)), z, side: -1 });
       islandPts.push({ x: (23 + (Math.abs(z) % 7)), z, side: 1 });
     }
