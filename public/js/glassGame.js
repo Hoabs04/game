@@ -5,12 +5,13 @@ import * as THREE from '/vendor/three/three.module.js';
  * 2 công nhân chibi mũ xanh/cam cùng khiêng 1 tấm kính vượt bệ nổi trên biển & băng chuyền.
  */
 export class GlassGameEngine {
-  constructor({ scene, worldGroup, showBanner, soundFX, onVictory }) {
+  constructor({ scene, worldGroup, showBanner, soundFX, onVictory, playerNames }) {
     this.scene = scene;
     this.worldGroup = worldGroup;
     this.showBanner = showBanner;
     this.soundFX = soundFX;
     this.onVictory = onVictory;
+    this.playerNames = playerNames || ['Người chơi 1', 'Người chơi 2'];
 
     this.finishZ = -205;
     this.platforms = [
@@ -331,16 +332,45 @@ export class GlassGameEngine {
     return g;
   }
 
+  _createNameTag(text, colorHex) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(16, 10, 224, 44, 22);
+    ctx.fill();
+    ctx.strokeStyle = colorHex;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText((text || 'Player').slice(0, 14), 128, 33);
+
+    const tex = new THREE.CanvasTexture(c);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.1, 0.52, 1);
+    sprite.position.set(0, 2.05, 0);
+    return sprite;
+  }
+
   _buildWorkersAndGlass() {
     this.worker1 = this._createWorker(0x2563eb, -1); // Mũ Xanh (trái)
     this.worker2 = this._createWorker(0xf97316, 1);  // Mũ Cam (phải)
+    this.worker1.add(this._createNameTag(this.playerNames[0], '#3b82f6'));
+    this.worker2.add(this._createNameTag(this.playerNames[1], '#f97316'));
     this.worldGroup.add(this.worker1, this.worker2);
 
-    const glassGeo = new THREE.BoxGeometry(3.2, 0.12, 1.1);
+    const glassGeo = new THREE.BoxGeometry(1.0, 0.12, 1.1);
     const glassMat = new THREE.MeshLambertMaterial({
       color: 0x67e8f9,
       transparent: true,
-      opacity: 0.6
+      opacity: 0.65
     });
     this.glassMesh = new THREE.Mesh(glassGeo, glassMat);
     this.worldGroup.add(this.glassMesh);
@@ -410,25 +440,34 @@ export class GlassGameEngine {
     stepPlayer(this.sim.p1, in1);
     stepPlayer(this.sim.p2, in2);
 
-    // Kiểm tra khoảng cách & độ chênh cao làm vỡ kính
+    // Giữ 2 người bám kính tự nhiên (không vỡ khi nhảy lệch nhịp, chỉ kéo nhẹ nếu quá xa)
     const dx = this.sim.p2.x - this.sim.p1.x;
     const dz = this.sim.p2.z - this.sim.p1.z;
-    const dy = Math.abs(this.sim.p2.y - this.sim.p1.y);
     const dist = Math.hypot(dx, dz);
-    if (dist > 4.6) {
-      this._breakGlass('Kéo căng quá vỡ kính rồi!!');
-    } else if (dy > 1.9) {
-      this._breakGlass('Một người nhảy một người đứng im -> VỠ KÍNH!');
+    if (dist > 3.6) {
+      const pull = (dist - 3.6) * 0.45;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      this.sim.p1.x += nx * pull;
+      this.sim.p1.z += nz * pull;
+      this.sim.p2.x -= nx * pull;
+      this.sim.p2.z -= nz * pull;
     }
 
-    // Va chạm ống trụ trên băng chuyền
+    // Va chạm ống trụ trên băng chuyền (cả người lẫn tấm kính)
     const tSec = this.sim.elapsedMs / 1000;
+    const glassMidX = (this.sim.p1.x + this.sim.p2.x) / 2;
+    const glassMidY = (this.sim.p1.y + this.sim.p2.y) / 2 + 0.8;
+    const glassMidZ = (this.sim.p1.z + this.sim.p2.z) / 2;
     for (const d of this.drums) {
       const dxPos = Math.sin(tSec * d.speed + d.phase) * d.range;
       for (const pl of [this.sim.p1, this.sim.p2]) {
         if (Math.abs(pl.z - d.z) < 1.1 && Math.abs(pl.x - dxPos) < 0.9 && Math.abs(pl.y - d.y) < 1.0) {
-          this._breakGlass('Đụng trúng ống trụ trên băng chuyền!!');
+          this._breakGlass('Va trúng ống trụ rồi!! 💥');
         }
+      }
+      if (Math.abs(glassMidZ - d.z) < 1.0 && Math.abs(glassMidX - dxPos) < 1.4 && Math.abs(glassMidY - d.y) < 0.9) {
+        this._breakGlass('Tấm kính đập trúng ống trụ!! 💥');
       }
     }
 
@@ -495,11 +534,17 @@ export class GlassGameEngine {
     } else {
       this.glassMesh.visible = true;
       const mx = (p1.x + p2.x) / 2;
-      const my = (p1.y + p2.y) / 2 + 0.85;
+      const my = (p1.y + p2.y) / 2 + 0.82;
       const mz = (p1.z + p2.z) / 2;
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const dz = p2.z - p1.z;
+      const span = Math.max(1.2, Math.hypot(dx, dy, dz) - 0.55);
       this.glassMesh.position.set(mx, my, mz);
-      this.glassMesh.rotation.y = -Math.atan2(p2.z - p1.z, p2.x - p1.x);
-      this.glassMesh.rotation.z = Math.atan2(p2.y - p1.y, Math.max(0.5, Math.abs(p2.x - p1.x)));
+      this.glassMesh.scale.set(span, 1, 1);
+      this.glassMesh.rotation.order = 'YXZ';
+      this.glassMesh.rotation.y = -Math.atan2(dz, dx);
+      this.glassMesh.rotation.z = Math.atan2(dy, Math.max(0.4, Math.hypot(dx, dz)));
     }
 
     const tSec = this.sim.elapsedMs / 1000;

@@ -681,6 +681,43 @@ function createLumberjack(hatColor, earType = 'bear') {
   return group;
 }
 
+function createNameSprite(text, colorHex) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.beginPath();
+  ctx.roundRect(16, 10, 224, 44, 22);
+  ctx.fill();
+  ctx.strokeStyle = colorHex;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((text || 'Player').slice(0, 14), 128, 33);
+
+  const tex = new THREE.CanvasTexture(c);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(2.1, 0.52, 1);
+  sprite.position.set(0, 2.2, 0);
+  return sprite;
+}
+
+function setCharacterName(charGroup, text, colorHex) {
+  if (!charGroup) return;
+  if (charGroup.userData.nameSprite) {
+    charGroup.remove(charGroup.userData.nameSprite);
+  }
+  const sp = createNameSprite(text, colorHex);
+  charGroup.userData.nameSprite = sp;
+  charGroup.add(sp);
+}
+
 function buildLogAndLumberjacks() {
   logGroup = new THREE.Group();
 
@@ -928,6 +965,11 @@ function startSelectedGame(room) {
 
   initThree();
 
+  const pNames = [
+    (room.players[0] && room.players[0].name) || 'Người chơi 1',
+    (room.players[1] && room.players[1].name) || 'Người chơi 2'
+  ];
+
   if (activeGameType === 'glass') {
     logControlsEl.classList.add('hidden');
     glassControlsEl.classList.remove('hidden');
@@ -940,6 +982,7 @@ function startSelectedGame(room) {
       worldGroup,
       showBanner,
       soundFX: window.SoundFX,
+      playerNames: pNames,
       onVictory: (stats) => socket.emit('courseVictory', stats)
     });
     glassEngine.init();
@@ -947,7 +990,11 @@ function startSelectedGame(room) {
     logControlsEl.classList.remove('hidden');
     glassControlsEl.classList.add('hidden');
     roleBadge.textContent = mySlot === 0 ? 'Bạn đứng bên TRÁI 🪵' : 'Bạn đứng bên PHẢI 🪵';
-    if (logGroup) logGroup.visible = true;
+    if (logGroup) {
+      logGroup.visible = true;
+      setCharacterName(jackLeft, pNames[0], '#22c55e');
+      setCharacterName(jackRight, pNames[1], '#38bdf8');
+    }
     loadLevel3D(room.levelIndex || 0);
   }
 }
