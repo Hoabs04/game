@@ -44,19 +44,19 @@ const BIOMES = [
 
 const LEVEL_META = [
   { name: 'Rừng Thông Khởi Động', mech: 'Cầu gỗ & Bẫy gai cơ bản' },
-  { name: 'Con Dốc Đá Lăn', mech: '🪨 Né đá lăn từ trên dốc!' },
+  { name: 'Khu Rừng Nấm Nảy', mech: '🍄 Nấm cao su nảy tưng tưng — né hoặc va cho vui!' },
   { name: 'Đường Tăng Tốc', mech: '⚡ Đệm tăng tốc bất ngờ!' },
-  { name: 'Trùm Rừng Thông', mech: '🪨 Đá lăn + 🌵 Bẫy gai' },
+  { name: 'Trùm Rừng Thông', mech: '🍄 Nấm nảy + 🌵 Bẫy gai' },
   { name: 'Gió Lốc Hẻm Núi', mech: '💨 Vùng gió ngang đẩy lệch gỗ!' },
   { name: 'Cầu Trượt Ngang', mech: '🚧 Cầu di chuyển qua khe đá!' },
-  { name: 'Thung Lũng Đá Lở', mech: '🪨 Mưa đá lăn + 💨 Gió lốc' },
+  { name: 'Thung Lũng Nấm Gió', mech: '🍄 Nấm nảy + 💨 Gió lốc' },
   { name: 'Đỉnh Hoàng Hôn', mech: '⚡ Tăng tốc + 🚧 Cầu trượt + 🌵 Gai' },
   { name: 'Sân Trượt Băng Giá', mech: '❄️ Băng siêu trơn + ⚡ Tăng tốc!' },
   { name: 'Cầu Băng Di Động', mech: '🚧 Cầu băng trượt ngang!' },
   { name: 'Bão Tuyết Gió Lốc', mech: '💨 Bão tuyết đẩy ngang cực mạnh!' },
-  { name: 'Vua Băng Giá', mech: '❄️ Trơn + 🚧 Cầu trượt + 🪨 Đá tuyết' },
+  { name: 'Vua Băng Giá', mech: '❄️ Trơn + 🚧 Cầu trượt + 🍄 Nấm băng' },
   { name: 'Cửa Ngục Dung Nham', mech: '🌋 Đệm tăng tốc qua vực lửa!' },
-  { name: 'Mưa Đá Núi Lửa', mech: '🪨 Đá lửa lăn + 🌵 Bẫy gai nhanh' },
+  { name: 'Vườn Nấm Lửa', mech: '🍄 Nấm lửa nảy + 🌵 Bẫy gai' },
   { name: 'Cầu Lửa Di Động', mech: '🚧 Cầu di chuyển + 💨 Gió nóng' },
   { name: 'Đỉnh Cao Tử Thần', mech: '🔥 TỔNG HỢP TẤT CẢ CƠ CHẾ!' }
 ];
@@ -70,7 +70,7 @@ function buildLevelConfig(idx) {
   const segments = [];
   const checkpoints = [{ z: 0, y: 0 }];
   const swingers = [];
-  const boulders = [];
+  const bumpers = [];
   const windZones = [];
   const boostPads = [];
 
@@ -122,16 +122,16 @@ function buildLevelConfig(idx) {
   const arenaEndZ = curZ - arenaLen;
   segments.push({ zStart: arenaStartZ, zEnd: arenaEndZ, yStart: curY, yEnd: curY + 2.4, type: 'wide', halfWidth: Math.max(3.9, pathHalfW - 0.2) });
 
-  // 1) Đá lăn (màn 1, 3, 6, 11, 13, 15)
+  // 1) Bẫy Nấm Nảy vui nhộn (thay cho đá lăn quá khó!)
   if ([1, 3, 6, 11, 13, 15].includes(idx)) {
-    const bCount = idx >= 11 ? 3 : 2;
-    for (let b = 0; b < bCount; b++) {
-      boulders.push({
-        laneX: (b - (bCount - 1) / 2) * 2.4,
-        zStart: arenaEndZ + 4,
-        zEnd: arenaStartZ - 2,
-        speed: 10 + idx * 0.4 + b * 1.5,
-        phase: b * 2.2
+    const mCount = idx >= 11 ? 4 : 3;
+    for (let b = 0; b < mCount; b++) {
+      const ratio = (b + 0.5) / mCount;
+      bumpers.push({
+        x: (b % 2 === 0 ? -1.8 : 1.8),
+        z: Math.round(arenaStartZ - arenaLen * ratio),
+        y: curY + 2.4 * ratio,
+        radius: 1.05
       });
     }
   }
@@ -207,7 +207,7 @@ function buildLevelConfig(idx) {
     segments,
     checkpoints,
     swingers,
-    boulders,
+    bumpers,
     windZones,
     boostPads
   };

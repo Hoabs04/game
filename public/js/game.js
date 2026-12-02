@@ -588,13 +588,22 @@ function buildCourse3D() {
     }
   }
 
-  // Đá lăn khổng lồ
-  const boulderGeo = new THREE.DodecahedronGeometry(1.15, 0);
-  const boulderMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
-  for (const b of (currentLevel.boulders || [])) {
-    const bm = new THREE.Mesh(boulderGeo, boulderMat);
-    worldGroup.add(bm);
-    boulderMeshes.push({ mesh: bm, b });
+  // Bẫy Nấm Nảy vui nhộn (thay cho đá lăn quá khó)
+  const capMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+  const stemMat = new THREE.MeshLambertMaterial({ color: 0xfef3c7 });
+  const capGeo = new THREE.SphereGeometry(0.95, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
+  const stemGeo = new THREE.CylinderGeometry(0.45, 0.55, 0.8, 8);
+  for (const b of (currentLevel.bumpers || [])) {
+    const grp = new THREE.Group();
+    const stem = new THREE.Mesh(stemGeo, stemMat);
+    stem.position.y = 0.4;
+    const cap = new THREE.Mesh(capGeo, capMat);
+    cap.position.y = 0.72;
+    grp.add(stem, cap);
+    const gInfo = getGroundHeight(b.z);
+    grp.position.set(b.x, gInfo ? gInfo.y : b.y, b.z);
+    worldGroup.add(grp);
+    boulderMeshes.push({ mesh: grp, b });
   }
 
   // Vùng gió lốc đẩy ngang
@@ -1038,13 +1047,17 @@ function updateHostPhysics(dt) {
     }
   }
 
-  // Va chạm đá lăn khổng lồ
-  for (const b of (currentLevel.boulders || [])) {
-    const span = Math.max(10, b.zEnd - b.zStart);
-    const progress = ((tSec * b.speed + b.phase * 6) % span);
-    const bz = b.zStart + progress;
-    if (Math.abs(sim.z - bz) < 1.35 && Math.abs(sim.x - b.laneX) < 1.85) {
-      triggerFall('Bị đá lăn đè bẹp rồi!! 🪨');
+  // Va chạm Nấm Nảy -> bật nhẹ sang bên (vui nhộn, không chết oan!)
+  for (const b of (currentLevel.bumpers || [])) {
+    const dx = sim.x - b.x;
+    const dz = sim.z - b.z;
+    if (Math.hypot(dx, dz) < b.radius + 0.95) {
+      const pushDir = dx >= 0 ? 1 : -1;
+      sim.x += pushDir * 0.7;
+      sim.vL = -2.2;
+      sim.vR = -2.2;
+      window.SoundFX.bounce();
+      showBanner('BOING!! 🍄', 'Nấm cao su nảy tưng tưng!');
     }
   }
 
@@ -1097,11 +1110,8 @@ function animateVisuals(dt) {
     mb.mesh.position.x = Math.sin(tSec * mb.seg.moveSpeed + mb.seg.movePhase) * mb.seg.moveRange;
   }
   for (const bm of boulderMeshes) {
-    const span = Math.max(10, bm.b.zEnd - bm.b.zStart);
-    const bz = bm.b.zStart + ((tSec * bm.b.speed + bm.b.phase * 6) % span);
-    const gInfo = getGroundHeight(bz);
-    bm.mesh.position.set(bm.b.laneX, (gInfo ? gInfo.y : 4) + 1.15, bz);
-    bm.mesh.rotation.x += dt * 5;
+    const pulse = 1 + Math.sin(tSec * 4 + bm.b.z) * 0.06;
+    bm.mesh.scale.set(pulse, 1 / pulse, pulse);
   }
   for (const wv of windVisuals) {
     const dir = wv.wz.forceX >= 0 ? 1 : -1;
@@ -1286,12 +1296,21 @@ function loop(now) {
             sim.vL = 0;
             sim.vR = 0;
           } else {
-            // Hiệu chỉnh siêu êm (không cảm thấy giật)
-            const k = 1 - Math.exp(-3.5 * dt);
+            // Hiệu chỉnh mượt & giữ 2 điện thoại luôn đồng nhất vị trí + đồng hồ chướng ngại vật!
+            const k = 1 - Math.exp(-8 * dt);
             sim.x += (targetLogSim.x - sim.x) * k;
             sim.y += (targetLogSim.y - sim.y) * k;
             sim.z += (targetLogSim.z - sim.z) * k;
             sim.yaw += (targetLogSim.yaw - sim.yaw) * k;
+          }
+          // Đồng bộ đồng hồ elapsedMs từ máy chủ (Slot 0) để cầu trượt & bẫy gai khớp 100% giữa 2 máy!
+          if (targetLogSim.elapsedMs !== undefined) {
+            const timeDiff = targetLogSim.elapsedMs - sim.elapsedMs;
+            if (Math.abs(timeDiff) > 120) {
+              sim.elapsedMs = targetLogSim.elapsedMs;
+            } else {
+              sim.elapsedMs += timeDiff * Math.min(1, dt * 8);
+            }
           }
           sim.falls = targetLogSim.falls;
           sim.ragdollTimer = targetLogSim.ragdollTimer;

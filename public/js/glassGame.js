@@ -609,6 +609,15 @@ export class GlassGameEngine {
     if (pkt.checkpointIdx !== undefined && pkt.checkpointIdx > this.sim.checkpointIdx) {
       this.sim.checkpointIdx = pkt.checkpointIdx;
     }
+    // Máy 2 (Slot 1) luôn đồng bộ đồng hồ theo Máy 1 (Slot 0) -> Sàn di chuyển, Sàn ẩn, Thanh xoay khớp 100%!
+    if (this.mySlot === 1 && pkt.elapsedMs !== undefined) {
+      const diff = pkt.elapsedMs - this.sim.elapsedMs;
+      if (Math.abs(diff) > 100) {
+        this.sim.elapsedMs = pkt.elapsedMs;
+      } else {
+        this.sim.elapsedMs += diff * 0.35;
+      }
+    }
     // Bỏ qua vị trí mạng trong lúc đang vỡ kính hoặc vừa hồi sinh xong để không bị kéo lệch Checkpoint
     if (this.sim.brokenTimer > 0 || this.respawnGraceTimer > 0) return;
 
