@@ -19,6 +19,7 @@ export class GlassGameEngine {
     this.partnerTarget = null;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
+    this.respawnGraceTimer = 0;
 
     this.finishZ = this.level.finishZ;
     this.platforms = this.level.platforms;
@@ -432,14 +433,21 @@ export class GlassGameEngine {
     return null;
   }
 
-  _breakGlass(reason, fromRemote = false) {
+  _breakGlass(reason, fromRemote = false, remoteCpIdx = null) {
     if (this.sim.brokenTimer > 0 || this.sim.finished) return;
-    this.sim.brokenTimer = 1.3;
+    if (remoteCpIdx !== null && remoteCpIdx !== undefined) {
+      this.sim.checkpointIdx = Math.max(this.sim.checkpointIdx, remoteCpIdx);
+    }
+    this.sim.brokenTimer = 1.25;
     this.sim.falls += 1;
     this.soundFX.squish();
     this.showBanner('CHOANG!! VỠ KÍNH RỒI 💥🪟', reason || 'Hồi sinh tại Checkpoint...');
     if (!fromRemote && this.onGlassBroken) {
-      this.onGlassBroken({ reason, falls: this.sim.falls });
+      this.onGlassBroken({
+        reason,
+        falls: this.sim.falls,
+        checkpointIdx: this.sim.checkpointIdx
+      });
     }
   }
 
@@ -450,6 +458,10 @@ export class GlassGameEngine {
   updateLocal(dt, myInput) {
     if (!this.sim.finished) this.sim.elapsedMs += dt * 1000;
 
+    if (this.respawnGraceTimer > 0) {
+      this.respawnGraceTimer -= dt;
+    }
+
     if (this.sim.brokenTimer > 0) {
       this.sim.brokenTimer -= dt;
       if (this.sim.brokenTimer <= 0) {
@@ -457,6 +469,7 @@ export class GlassGameEngine {
         this.sim.p1 = { x: cp.x - 1.3, y: cp.y, z: cp.z, vy: 0, onGround: true };
         this.sim.p2 = { x: cp.x + 1.3, y: cp.y, z: cp.z, vy: 0, onGround: true };
         this.partnerTarget = null;
+        this.respawnGraceTimer = 0.35; // Bỏ qua gói tin cũ trước khi chết để không bị kéo ra chỗ lạ
       }
       return;
     }
@@ -586,12 +599,19 @@ export class GlassGameEngine {
       y: +me.y.toFixed(2),
       z: +me.z.toFixed(2),
       onGround: me.onGround,
+      checkpointIdx: this.sim.checkpointIdx,
       elapsedMs: Math.round(this.sim.elapsedMs)
     };
   }
 
   receivePartnerPacket(pkt) {
     if (!pkt || pkt.x === undefined) return;
+    if (pkt.checkpointIdx !== undefined && pkt.checkpointIdx > this.sim.checkpointIdx) {
+      this.sim.checkpointIdx = pkt.checkpointIdx;
+    }
+    // Bỏ qua vị trí mạng trong lúc đang vỡ kính hoặc vừa hồi sinh xong để không bị kéo lệch Checkpoint
+    if (this.sim.brokenTimer > 0 || this.respawnGraceTimer > 0) return;
+
     if (!this.partnerTarget) {
       const other = this.mySlot === 0 ? this.sim.p2 : this.sim.p1;
       other.x = pkt.x;

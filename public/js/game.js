@@ -895,6 +895,10 @@ function resetSim() {
   sim.ragdollTimer = 0;
   sim.ragdollSpin = 0;
   sim.finished = false;
+  targetLogSim = null;
+  camLook.x = 0;
+  camLook.y = 1.5;
+  camLook.z = -5;
   fallPlaque.textContent = '💀 0';
 }
 
@@ -1271,13 +1275,16 @@ function loop(now) {
             targetLogSim.x += -Math.sin(targetLogSim.yaw) * tfwd * dt;
             targetLogSim.z += -Math.cos(targetLogSim.yaw) * tfwd * dt;
           }
+          const justRespawned = sim.ragdollTimer > 0 && targetLogSim.ragdollTimer <= 0;
           const errDist = Math.hypot(targetLogSim.x - sim.x, targetLogSim.z - sim.z);
-          if (errDist > 4.0) {
-            // Hồi sinh ở Checkpoint -> nhảy ngay
+          if (errDist > 4.0 || justRespawned) {
+            // Hồi sinh chính xác tại điểm Checkpoint
             sim.x = targetLogSim.x;
             sim.y = targetLogSim.y;
             sim.z = targetLogSim.z;
             sim.yaw = targetLogSim.yaw;
+            sim.vL = 0;
+            sim.vR = 0;
           } else {
             // Hiệu chỉnh siêu êm (không cảm thấy giật)
             const k = 1 - Math.exp(-3.5 * dt);
@@ -1370,9 +1377,9 @@ socket.on('worldState', (st) => {
   targetLogSim = st;
 });
 
-socket.on('glassBroken', ({ reason }) => {
+socket.on('glassBroken', ({ reason, checkpointIdx }) => {
   if (activeGameType === 'glass' && glassEngine) {
-    glassEngine._breakGlass(reason, true);
+    glassEngine._breakGlass(reason, true, checkpointIdx);
   }
 });
 

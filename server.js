@@ -244,9 +244,9 @@ io.on('connection', (socket) => {
     socket.to(currentRoomCode).volatile.emit('worldState', state);
   });
 
-  socket.on('glassBroken', ({ reason, falls }) => {
+  socket.on('glassBroken', ({ reason, falls, checkpointIdx }) => {
     if (!currentRoomCode) return;
-    socket.to(currentRoomCode).emit('glassBroken', { reason, falls });
+    socket.to(currentRoomCode).emit('glassBroken', { reason, falls, checkpointIdx });
   });
 
   // WebRTC Voice Chat signaling giữa 2 người trong phòng
@@ -279,7 +279,7 @@ io.on('connection', (socket) => {
 
   socket.on('nextLevel', () => {
     const room = rooms.get(currentRoomCode);
-    if (!room) return;
+    if (!room || room.status !== 'victory') return;
     const total = room.gameType === 'glass' ? 12 : 16;
     room.levelIndex = ((room.levelIndex || 0) + 1) % total;
     room.status = 'playing';
